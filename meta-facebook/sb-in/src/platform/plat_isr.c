@@ -24,6 +24,8 @@
 #include "plat_log.h"
 #include "plat_work.h"
 #include "plat_power_seq.h"
+#include "plat_class.h"
+#include "plat_hwmon.h"
 
 LOG_MODULE_REGISTER(plat_isr);
 
@@ -88,6 +90,17 @@ void ISR_SGPIO_MODULE_PWRGD()
 		reset_error_log_event(POWER_FAULT_TRIGGER_CAUSE);
 		// write the bootstrap table again, the IO expander is powered by DC
 		plat_bootstrap_trigger_dc_on_apply();
+		// if board id == EVB , ctrl fan pwm
+		if (get_asic_board_id() == ASIC_BOARD_ID_EVB) {
+			LOG_INF("dc on, set fan pwm %d", FAN_DUTY_DC_ON);
+			ast_pwm_set(FAN_DUTY_DC_ON, PWM_PORT6);
+		}
+	} else {
+		// if board id == EVB , ctrl fan pwm
+		if (get_asic_board_id() == ASIC_BOARD_ID_EVB) {
+			LOG_INF("dc off, set fan pwm %d", FAN_DUTY_DC_OFF);
+			ast_pwm_set(FAN_DUTY_DC_OFF, PWM_PORT6);
+		}
 	}
 }
 
