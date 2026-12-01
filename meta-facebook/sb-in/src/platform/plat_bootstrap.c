@@ -59,7 +59,6 @@ static bootstrap_mapping_register bootstrap_table[STRAP_INDEX_MAX] = {
 	{ STRAP_INDEX_ZORA00_DFT_TAP_EN_L, STRAP_TYPE_CPLD, ZORA0X_CONTROL_IO, "ZORA00_DFT_TAP_EN_L", 4, 1, 0x01, 0x01, false },
 	{ STRAP_INDEX_ZORA00_CHIP_STRAP0, STRAP_TYPE_GPIO, ZORA00_CHIP_STRAP0_MMC, "ZORA00_CHIP_STRAP0", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA00_CHIP_STRAP1, STRAP_TYPE_GPIO, ZORA00_CHIP_STRAP1_MMC, "ZORA00_CHIP_STRAP1", 0, 1, 0x00, 0x00, false },
-	{ STRAP_INDEX_ZORA00_STANDALONE_MODE, STRAP_TYPE_SGPIO, ZORA00_STANDALONE_MODE_R, "ZORA00_STANDALONE_MODE", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA00_VQPS_TOP, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA00_VQPS_TOP", 5, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA00_VQPS_U, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA00_VQPS_U", 1, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_FM_JTAG_ZORA00_JTCE_0_2, STRAP_TYPE_CPLD, ZORA0X_JTAG_JTCE, "FM_JTAG_ZORA00_JTCE_0_2", 3, 3, 0x01, 0x01, true },
@@ -72,7 +71,6 @@ static bootstrap_mapping_register bootstrap_table[STRAP_INDEX_MAX] = {
 	{ STRAP_INDEX_ZORA01_DFT_TAP_EN_L, STRAP_TYPE_CPLD, ZORA0X_CONTROL_IO, "ZORA01_DFT_TAP_EN_L", 0, 1, 0x01, 0x01, false },
 	{ STRAP_INDEX_ZORA01_CHIP_STRAP0, STRAP_TYPE_GPIO, ZORA01_CHIP_STRAP0_MMC, "ZORA01_CHIP_STRAP0", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA01_CHIP_STRAP1, STRAP_TYPE_GPIO, ZORA01_CHIP_STRAP1_MMC, "ZORA01_CHIP_STRAP1", 0, 1, 0x00, 0x00, false },
-	{ STRAP_INDEX_ZORA01_STANDALONE_MODE, STRAP_TYPE_SGPIO, ZORA01_STANDALONE_MODE_R, "ZORA01_STANDALONE_MODE", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA01_VQPS_TOP, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA01_VQPS_TOP", 6, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA01_VQPS_U, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA01_VQPS_U", 2, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_FM_JTAG_ZORA01_JTCE_0_2, STRAP_TYPE_CPLD, ZORA0X_JTAG_JTCE, "FM_JTAG_ZORA01_JTCE_0_2", 0, 3, 0x01, 0x01, true },
@@ -85,7 +83,6 @@ static bootstrap_mapping_register bootstrap_table[STRAP_INDEX_MAX] = {
 	{ STRAP_INDEX_ZORA10_DFT_TAP_EN_L, STRAP_TYPE_CPLD, ZORA1X_CONTROL_IO, "ZORA10_DFT_TAP_EN_L", 4, 1, 0x01, 0x01, false },
 	{ STRAP_INDEX_ZORA10_CHIP_STRAP0, STRAP_TYPE_GPIO, ZORA10_CHIP_STRAP0_MMC, "ZORA10_CHIP_STRAP0", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA10_CHIP_STRAP1, STRAP_TYPE_GPIO, ZORA10_CHIP_STRAP1_MMC, "ZORA10_CHIP_STRAP1", 0, 1, 0x00, 0x00, false },
-	{ STRAP_INDEX_ZORA10_STANDALONE_MODE, STRAP_TYPE_SGPIO, ZORA10_STANDALONE_MODE_R, "ZORA10_STANDALONE_MODE", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA10_VQPS_TOP, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA10_VQPS_TOP", 7, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA10_VQPS_U, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA10_VQPS_U", 3, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_FM_JTAG_ZORA10_JTCE_0_2, STRAP_TYPE_CPLD, ZORA1X_JTAG_JTCE, "FM_JTAG_ZORA10_JTCE_0_2", 3, 3, 0x01, 0x01, true },
@@ -98,7 +95,6 @@ static bootstrap_mapping_register bootstrap_table[STRAP_INDEX_MAX] = {
 	{ STRAP_INDEX_ZORA11_DFT_TAP_EN_L, STRAP_TYPE_CPLD, ZORA1X_CONTROL_IO, "ZORA11_DFT_TAP_EN_L", 0, 1, 0x01, 0x01, false },
 	{ STRAP_INDEX_ZORA11_CHIP_STRAP0, STRAP_TYPE_GPIO, ZORA11_CHIP_STRAP0_MMC, "ZORA11_CHIP_STRAP0", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA11_CHIP_STRAP1, STRAP_TYPE_GPIO, ZORA11_CHIP_STRAP1_MMC, "ZORA11_CHIP_STRAP1", 0, 1, 0x00, 0x00, false },
-	{ STRAP_INDEX_ZORA11_STANDALONE_MODE, STRAP_TYPE_SGPIO, ZORA11_STANDALONE_MODE_R, "ZORA11_STANDALONE_MODE", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA11_VQPS_TOP, STRAP_TYPE_CPLD, VQPS_CTRL_0, "ZORA11_VQPS_TOP", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_ZORA11_VQPS_U, STRAP_TYPE_CPLD, VQPS_CTRL_1, "ZORA11_VQPS_U", 4, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_FM_JTAG_ZORA11_JTCE_0_2, STRAP_TYPE_CPLD, ZORA1X_JTAG_JTCE, "FM_JTAG_ZORA11_JTCE_0_2", 0, 3, 0x01, 0x01, true },
@@ -181,7 +177,6 @@ static uint8_t bootstrap_raw_bits(uint8_t rail, uint8_t val)
  * Raw value to write to the device for rail, with new_val as the rail's table value:
  * - CPLD: every strap sharing the register merged into one byte
  * - GPIO/IOEXP: the strap owns the whole pin/port, so just its own bits
- * SGPIO straps are not supported yet, so they can't be set (table and perm stay untouched).
  */
 static bool bootstrap_get_reg_val(uint8_t rail, uint8_t new_val, uint8_t *reg_val)
 {
@@ -205,9 +200,6 @@ static bool bootstrap_get_reg_val(uint8_t rail, uint8_t new_val, uint8_t *reg_va
 	case STRAP_TYPE_IOEXP_PCA6416A:
 		*reg_val = bootstrap_raw_bits(rail, new_val) << item->bit_offset;
 		break;
-	case STRAP_TYPE_SGPIO:
-		LOG_ERR("%s: SGPIO strap is not supported yet", item->strap_name);
-		return false;
 	default:
 		LOG_ERR("Invalid bootstrap_table[%d] type: %d", rail, item->type);
 		return false;
@@ -284,9 +276,6 @@ bool bootstrap_apply_current_status_to_table(void)
 				continue;
 			}
 			break;
-		case STRAP_TYPE_SGPIO:
-			// TODO: SGPIO strap not supported yet, keep the table default
-			continue;
 		default:
 			LOG_ERR("Invalid bootstrap_table[%d] type: %d", i, item->type);
 			ret = false;
@@ -517,9 +506,6 @@ bool bootstrap_apply_table_to_device(void)
 			break;
 		case STRAP_TYPE_GPIO:
 			break;
-		case STRAP_TYPE_SGPIO:
-			// TODO: SGPIO strap not supported yet
-			continue;
 		case STRAP_TYPE_IOEXP_PCA6416A:
 			// IO expander is off without DC, applied again at DC on
 			if (!dc_on)
