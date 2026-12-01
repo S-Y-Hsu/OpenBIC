@@ -18,8 +18,23 @@
 #include <shell/shell.h>
 #include <stdlib.h>
 #include <string.h>
+#include "plat_cpld.h"
 #include "plat_bootstrap.h"
 #include "shell_plat_perm_config.h"
+
+/* STRAP_HIZ_EN is low active: 0 = CPLD strap outputs Hi-Z (manual), 1 = CPLD drives straps */
+#define STRAP_HIZ_EN_BIT BIT(0)
+
+static bool bootstrap_control_manual_get(bool *is_manual)
+{
+	uint8_t data = 0;
+
+	if (!plat_read_cpld(CPLD_OFFSET_MANUAL_CONTROL_STRAP, &data, 1))
+		return false;
+
+	*is_manual = !(data & STRAP_HIZ_EN_BIT);
+	return true;
+}
 
 static void bootstrap_print_one(const struct shell *shell, uint8_t rail)
 {
@@ -37,6 +52,16 @@ static void bootstrap_print_one(const struct shell *shell, uint8_t rail)
 static int cmd_bootstrap_get(const struct shell *shell, size_t argc, char **argv)
 {
 	if (!strcmp(argv[1], "all")) {
+		bool is_manual = false;
+
+		if (bootstrap_control_manual_get(&is_manual))
+			shell_print(shell, "control_manual: %s",
+				    is_manual ? "enable (Hi-Z, values below not driven by CPLD)" :
+						"disable (CPLD drive)");
+		else
+			shell_error(shell, "control_manual: can't read CPLD 0x%02x",
+				    CPLD_OFFSET_MANUAL_CONTROL_STRAP);
+
 		shell_print(shell, "%-4s|%-40s|%-25s", "id", "strap name", "hex-value");
 		for (uint8_t i = 0; i < get_strap_index_max(); i++)
 			bootstrap_print_one(shell, i);
@@ -159,12 +184,61 @@ static void strap_name_entry_get(size_t idx, struct shell_static_entry *entry)
 
 SHELL_DYNAMIC_CMD_CREATE(strap_name, strap_name_entry_get);
 
+static int cmd_bootstrap_control_manual_status(const struct shell *shell, size_t argc, char **argv)
+{
+	bool is_manual = false;
+
+	if (!bootstrap_control_manual_get(&is_manual)) {
+		shell_error(shell, "Can't read CPLD 0x%02x", CPLD_OFFSET_MANUAL_CONTROL_STRAP);
+		return -EIO;
+	}
+
+	shell_print(shell, "control_manual: %s",
+		    is_manual ? "enable (Hi-Z)" : "disable (CPLD drive)");
+	return 0;
+}
+
+static int bootstrap_control_manual_set(const struct shell *shell, bool is_manual)
+{
+	// low active: manual (Hi-Z) = 0
+	if (!plat_update_cpld(CPLD_OFFSET_MANUAL_CONTROL_STRAP, STRAP_HIZ_EN_BIT,
+			      is_manual ? 0 : STRAP_HIZ_EN_BIT)) {
+		shell_error(shell, "Can't write CPLD 0x%02x", CPLD_OFFSET_MANUAL_CONTROL_STRAP);
+		return -EIO;
+	}
+
+	shell_print(shell, "control_manual: %s", is_manual ? "enable" : "disable");
+	return 0;
+}
+
+static int cmd_bootstrap_control_manual_enable(const struct shell *shell, size_t argc, char **argv)
+{
+	return bootstrap_control_manual_set(shell, true);
+}
+
+static int cmd_bootstrap_control_manual_disable(const struct shell *shell, size_t argc, char **argv)
+{
+	return bootstrap_control_manual_set(shell, false);
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(sub_bootstrap_control_manual_cmds,
+			       SHELL_CMD_ARG(enable, NULL, "CPLD strap outputs Hi-Z (manual)",
+					     cmd_bootstrap_control_manual_enable, 1, 0),
+			       SHELL_CMD_ARG(disable, NULL, "CPLD drives straps",
+					     cmd_bootstrap_control_manual_disable, 1, 0),
+			       SHELL_CMD_ARG(status, NULL, "show control manual status",
+					     cmd_bootstrap_control_manual_status, 1, 0),
+			       SHELL_SUBCMD_SET_END);
+
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	sub_bootstrap_cmds,
 	SHELL_CMD_ARG(get, &strap_name, "get all|<strap-name>", cmd_bootstrap_get, 2, 0),
 	SHELL_CMD_ARG(set, &strap_name,
 		      "set <strap-name> <hex-value>|default [perm], set all default",
 		      cmd_bootstrap_set, 3, 1),
+	SHELL_CMD(control_manual, &sub_bootstrap_control_manual_cmds,
+		  "manual strap control (STRAP_HIZ_EN)", NULL),
 	SHELL_SUBCMD_SET_END);
 
-SHELL_CMD_REGISTER(bootstrap, &sub_bootstrap_cmds, "bootstrap set/get commands", NULL);
+SHELL_CMD_REGISTER(bootstrap, &sub_bootstrap_cmds, "bootstrap get/set/control_manual commands",
+		   NULL);
