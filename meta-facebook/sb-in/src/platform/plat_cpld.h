@@ -41,6 +41,14 @@
 #define OWL_CONTROL_IO 0x24
 #define OWL_DVT_ENABLE 0x9E
 
+/* ASIC MFIO16 latch registers, HAMSA one shares HAMSA_CONTROL_IO */
+#define HAMSA_MFIO16_REG HAMSA_CONTROL_IO
+#define ZORA00_MFIO16_REG 0x1E
+#define ZORA01_MFIO16_REG 0x1F
+#define ZORA10_MFIO16_REG 0x21
+#define ZORA11_MFIO16_REG 0x22
+#define ASIC_MFIO16_LATCH_BIT BIT(4) // 1 = ASIC has sampled its bootstrap pins
+
 /* VR Power Fault Registers */
 #define VR_POWER_FAULT_1_REG 0x0D
 #define VR_POWER_FAULT_2_REG 0x0E

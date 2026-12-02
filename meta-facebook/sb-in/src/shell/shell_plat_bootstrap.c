@@ -25,6 +25,16 @@
 /* STRAP_HIZ_EN is low active: 0 = CPLD strap outputs Hi-Z (manual), 1 = CPLD drives straps */
 #define STRAP_HIZ_EN_BIT BIT(0)
 
+/* CPLD latches each ASIC's MFIO16, which goes high after the ASIC samples its bootstrap pins */
+static const struct {
+	const char *name;
+	uint8_t cpld_offset;
+} asic_sample_table[] = {
+	{ "HAMSA", HAMSA_MFIO16_REG },	 { "ZORA00", ZORA00_MFIO16_REG },
+	{ "ZORA01", ZORA01_MFIO16_REG }, { "ZORA10", ZORA10_MFIO16_REG },
+	{ "ZORA11", ZORA11_MFIO16_REG },
+};
+
 static bool bootstrap_control_manual_get(bool *is_manual)
 {
 	uint8_t data = 0;
@@ -221,6 +231,28 @@ static int cmd_bootstrap_control_manual_disable(const struct shell *shell, size_
 	return bootstrap_control_manual_set(shell, false);
 }
 
+static int cmd_bootstrap_asic_sample_status(const struct shell *shell, size_t argc, char **argv)
+{
+	int ret = 0;
+
+	for (uint8_t i = 0; i < ARRAY_SIZE(asic_sample_table); i++) {
+		uint8_t data = 0;
+
+		if (!plat_read_cpld(asic_sample_table[i].cpld_offset, &data, 1)) {
+			shell_error(shell, "%s: can't read CPLD 0x%02x", asic_sample_table[i].name,
+				    asic_sample_table[i].cpld_offset);
+			ret = -EIO;
+			continue;
+		}
+
+		bool is_sampled = data & ASIC_MFIO16_LATCH_BIT;
+		shell_print(shell, "%-6s : %d (%s)", asic_sample_table[i].name, is_sampled,
+			    is_sampled ? "sampled" : "not sampled");
+	}
+
+	return ret;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_bootstrap_control_manual_cmds,
 			       SHELL_CMD_ARG(enable, NULL, "CPLD strap outputs Hi-Z (manual)",
 					     cmd_bootstrap_control_manual_enable, 1, 0),
@@ -238,7 +270,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 		      cmd_bootstrap_set, 3, 1),
 	SHELL_CMD(control_manual, &sub_bootstrap_control_manual_cmds,
 		  "manual strap control (STRAP_HIZ_EN)", NULL),
+	SHELL_CMD_ARG(asic_sample_status, NULL,
+		      "show whether each ASIC has sampled its bootstrap pins (MFIO16 latch)",
+		      cmd_bootstrap_asic_sample_status, 1, 0),
 	SHELL_SUBCMD_SET_END);
 
-SHELL_CMD_REGISTER(bootstrap, &sub_bootstrap_cmds, "bootstrap get/set/control_manual commands",
-		   NULL);
+SHELL_CMD_REGISTER(bootstrap, &sub_bootstrap_cmds,
+		   "bootstrap get/set/control_manual/asic_sample_status commands", NULL);
