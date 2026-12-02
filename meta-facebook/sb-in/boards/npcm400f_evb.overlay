@@ -125,8 +125,8 @@
 	clock-frequency = <I2C_BITRATE_FAST_PLUS>;
 	scllt = <65>;
 	sclht = <60>;
-	scllt_fp = <26>;
-	sclht_fp = <24>;
+	scllt_fp = <28>;
+	sclht_fp = <22>;
 	status = "okay";
 };
 
