@@ -124,9 +124,15 @@ static void thermal_alert_check(thermal_alert_sensor *s, const thermal_chip_stat
 				uint8_t remote_bit)
 {
 	s->status = chip->status;
-	s->open = (chip->open & remote_bit) != 0;
 
-	thermal_alert_update(s, THERMAL_ALERT_OPEN, chip->open, remote_bit);
+	// open is logged on change only: s->open outlives the blackbox clear, which empties the
+	// active fault cache, so an open that is still there is not logged again
+	bool open = (chip->open & remote_bit) != 0;
+	if (open != s->open) {
+		s->open = open;
+		thermal_alert_update(s, THERMAL_ALERT_OPEN, chip->open, remote_bit);
+	}
+
 	thermal_alert_update(s, THERMAL_ALERT_HIGH_LIMIT, chip->high, remote_bit);
 	thermal_alert_update(s, THERMAL_ALERT_LOW_LIMIT, chip->low, remote_bit);
 }
