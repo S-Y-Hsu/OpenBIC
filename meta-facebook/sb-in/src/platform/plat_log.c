@@ -48,6 +48,10 @@ static uint16_t next_log_position; // next RAM/EEPROM slot to write, 0-based
 static uint16_t next_index; // next value for err_log_data[].index, 1-based, wraps at LOG_MAX_INDEX
 static uint8_t log_num; // Number of logs in EEPROM
 
+// Protects all the log state above and keeps a log's EEPROM write together with its write cycle
+// wait. Recursive: reset_error_log_event() calls error_log_event() with it held.
+static K_MUTEX_DEFINE(log_mutex);
+
 bool vr_fault_get_error_data(uint8_t sensor_id, uint8_t *data)
 {
 	CHECK_NULL_ARG_WITH_RETURN(data, false);
@@ -288,24 +292,25 @@ static void store_log_entry(const plat_err_log_mapping *entry)
 // Only a new ASSERT writes a log entry; DEASSERT just clears the active fault.
 bool error_log_event(uint16_t error_code, bool log_status)
 {
-	if (!update_active_fault_cache(error_code, log_status)) {
-		/* duplicate assert or deassert of an inactive fault, nothing to do */
-		return false;
+	k_mutex_lock(&log_mutex, K_FOREVER);
+
+	// false: duplicate assert or deassert of an inactive fault, nothing to do
+	bool changed = update_active_fault_cache(error_code, log_status);
+
+	if (changed && log_status == LOG_ASSERT) {
+		plat_err_log_mapping *entry = &err_log_data[next_log_position];
+		fill_log_entry(entry, error_code);
+		store_log_entry(entry);
 	}
 
-	if (log_status == LOG_DEASSERT) {
-		return true;
-	}
-
-	plat_err_log_mapping *entry = &err_log_data[next_log_position];
-	fill_log_entry(entry, error_code);
-
-	store_log_entry(entry);
-	return true;
+	k_mutex_unlock(&log_mutex);
+	return changed;
 }
 
 void reset_error_log_event(uint8_t err_type)
 {
+	k_mutex_lock(&log_mutex, K_FOREVER);
+
 	// Remove and DEASSERT error logs starting with the err_type
 	for (uint8_t i = 0; i < ARRAY_SIZE(err_code_caches); i++) {
 		uint16_t error_code = err_code_caches[i];
@@ -316,6 +321,8 @@ void reset_error_log_event(uint8_t err_type)
 			err_code_caches[i] = 0;
 		}
 	}
+
+	k_mutex_unlock(&log_mutex);
 }
 
 uint8_t plat_log_get_num(void)
@@ -326,6 +333,8 @@ uint8_t plat_log_get_num(void)
 void plat_log_read(uint8_t *log_data, uint8_t cmd_size, uint16_t order)
 {
 	CHECK_NULL_ARG(log_data);
+
+	k_mutex_lock(&log_mutex, K_FOREVER);
 
 	// Calculate the target log position based on next_log_position (0-based)
 	uint16_t zero_base_log_position = (next_log_position + LOG_MAX_NUM - order) % LOG_MAX_NUM;
@@ -339,8 +348,12 @@ void plat_log_read(uint8_t *log_data, uint8_t cmd_size, uint16_t order)
 
 	plat_err_log_mapping log_entry;
 
-	if (!plat_eeprom_read(eeprom_address, (uint8_t *)&log_entry,
-			      sizeof(plat_err_log_mapping))) {
+	bool read_ok = plat_eeprom_read(eeprom_address, (uint8_t *)&log_entry,
+					sizeof(plat_err_log_mapping));
+
+	k_mutex_unlock(&log_mutex);
+
+	if (!read_ok) {
 		LOG_ERR("Failed to read log from EEPROM at position %d (address: 0x%X)", order,
 			eeprom_address);
 		memset(log_data, 0x00, cmd_size);
@@ -363,6 +376,9 @@ void plat_log_read(uint8_t *log_data, uint8_t cmd_size, uint16_t order)
 // Clear logs from memory and EEPROM with error handling
 void plat_clear_log()
 {
+	// held for the whole clear, so a new log waits and is written to the cleared EEPROM
+	k_mutex_lock(&log_mutex, K_FOREVER);
+
 	memset(err_log_data, 0xFF, sizeof(err_log_data));
 	memset(err_code_caches, 0, sizeof(err_code_caches));
 
@@ -376,6 +392,8 @@ void plat_clear_log()
 	log_num = 0;
 	next_index = 1;
 	next_log_position = 0;
+
+	k_mutex_unlock(&log_mutex);
 }
 
 static bool is_valid_log_index(uint16_t index)
@@ -433,6 +451,8 @@ void find_last_log_position()
 // Load logs from EEPROM into memory during initialization
 void init_load_eeprom_log(void)
 {
+	k_mutex_lock(&log_mutex, K_FOREVER);
+
 	memset(err_log_data, 0xFF, sizeof(err_log_data));
 	uint16_t log_len = sizeof(plat_err_log_mapping);
 	for (uint8_t i = 0; i < LOG_MAX_NUM; i++) {
@@ -444,4 +464,6 @@ void init_load_eeprom_log(void)
 
 	// Determine the next log position
 	find_last_log_position();
+
+	k_mutex_unlock(&log_mutex);
 }
