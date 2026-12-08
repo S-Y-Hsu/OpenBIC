@@ -79,7 +79,7 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(SMB_ZORA10_CRM_ALERT_N_LS_LVC33_MMC) \
 	gpio_name_to_num(FM_OWL_W_UART_MUX_SEL_00) \
 	gpio_name_to_num(Reserve_GPIO55) \
-	gpio_name_to_num(Reserve_GPIO56) \
+	gpio_name_to_num(RST_EUSB_PLD_1V8_R_N) \
 	gpio_name_to_num(ZORA11_HBM_CATTRIP_MMC_LVC33_ALARM)
 #define name_gpio6	\
 	gpio_name_to_num(Reserve_GPIO60) \
