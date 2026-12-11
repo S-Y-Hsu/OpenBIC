@@ -35,6 +35,7 @@
 #include "plat_util.h"
 #include "plat_work.h"
 #include "plat_i2c.h"
+#include "plat_clock.h"
 
 #define PLAT_WAIT_SENSOR_POLLING_END_DELAY_MS 1000
 #define ARKE_BOOT0_IMG_SIZE 0x1FFFFB
@@ -76,6 +77,16 @@ static uint8_t pldm_pre_bic_update(void *fw_update_param)
 		.activate_method = COMP_ACT_AC_PWR_CYCLE, .self_act_func = NULL,                   \
 		.get_fw_version_fn = get_vr_fw_version, .self_apply_work_func = NULL,              \
 		.comp_version_str = NULL,                                                          \
+	}
+
+#define CLK_COMPONENT_DEF(comp_id)                                                                 \
+	{                                                                                          \
+		.enable = true, .comp_classification = COMP_CLASS_TYPE_DOWNSTREAM,                 \
+		.comp_identifier = comp_id, .comp_classification_index = 0x00,                     \
+		.pre_update_func = pldm_pre_clk_update, .update_func = pldm_clk_update,            \
+		.pos_update_func = pldm_post_clk_update, .inf = COMP_UPDATE_VIA_I2C,               \
+		.activate_method = COMP_ACT_SELF, .self_act_func = NULL,                           \
+		.get_fw_version_fn = NULL, .self_apply_work_func = NULL, .comp_version_str = NULL, \
 	}
 // clang-format on
 
@@ -609,6 +620,8 @@ pldm_fw_update_info_t PLDMUPDATE_FW_CONFIG_TABLE[] = {
 		.self_apply_work_func = NULL,
 		.comp_version_str = NULL,
 	},
+	CLK_COMPONENT_DEF(COMPNT_CLK_U618),
+	CLK_COMPONENT_DEF(COMPNT_CLK_U86),
 };
 
 uint8_t plat_pldm_query_device_identifiers(const uint8_t *buf, uint16_t len, uint8_t *resp,
