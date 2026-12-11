@@ -22,10 +22,14 @@
 #include <stdbool.h>
 
 #define DC_ON_DELAY_TIMMING 1500
+#define POWER_CYCLE_OFF_DELAY_MS 5000
 
 bool plat_i2c_read(uint8_t bus, uint8_t addr, uint8_t offset, uint8_t *data, uint8_t len);
 bool plat_i2c_write(uint8_t bus, uint8_t addr, uint8_t offset, uint8_t *data, uint8_t len);
 bool vr_mux_select(uint8_t sensor_num);
 void vr_mux_release(uint8_t sensor_num);
+bool is_1step_mode(bool *enable);
+bool astrid_power_set_and_check(uint8_t onoff);
+bool astrid_power_cycle(void);
 
 #endif
