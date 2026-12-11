@@ -45,6 +45,8 @@ enum FIRMWARE_COMPONENT {
 	COMPNT_VR_13,
 	COMPNT_VR_3V3,
 	COMPNT_HAMSA,
+	COMPNT_CLK_U618,
+	COMPNT_CLK_U86,
 };
 
 bool plat_set_asic_reset(bool hold);

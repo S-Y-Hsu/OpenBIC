@@ -10,8 +10,6 @@
 #include "plat_class.h"
 #include "plat_util.h"
 
-#define POWER_CYCLE_OFF_DELAY_MS 5000
-
 #define STEP_ON_MAX_PWRGD 4
 #define STEP_ON_PWRGD_TIMEOUT_MS 1500
 #define STEP_ON_PWRGD_POLL_MS 10
@@ -103,24 +101,6 @@ BUILD_ASSERT(STEP_ON_COUNT == 50, "step on table must cover 0x3B bit7 ~ 0x41 bit
 // next step to power on, 0 ~ STEP_ON_COUNT
 static uint8_t power_steps = 0;
 
-static bool astrid_power_control(uint8_t onoff)
-{
-	uint8_t tmp = onoff ? 0x80 : 0x00;
-	return plat_write_cpld(CPLD_OFFSET_MMC_PWR_EN, &tmp);
-}
-
-static bool is_1step_mode(bool *enable)
-{
-	uint8_t data = 0;
-
-	if (!plat_read_cpld(CPLD_OFFSET_VR_1STEP_FUNC_EN, &data, 1)) {
-		return false;
-	}
-
-	*enable = !!(data & BIT(VR_1STEP_FUNC_EN_BIT));
-	return true;
-}
-
 static bool set_1step_mode(bool enable)
 {
 	return plat_update_cpld(CPLD_OFFSET_VR_1STEP_FUNC_EN, BIT(VR_1STEP_FUNC_EN_BIT),
@@ -145,19 +125,11 @@ static bool check_not_in_1step_mode(const struct shell *shell)
 	return true;
 }
 
-/* Set MMC power enable, wait for the sequence, then check MODULE_PWRGD */
-static bool astrid_power_set_and_check(const struct shell *shell, uint8_t onoff)
+static bool astrid_power_set_and_print(const struct shell *shell, uint8_t onoff)
 {
 	const char *action = onoff ? "on" : "off";
 
-	if (!astrid_power_control(onoff)) {
-		shell_warn(shell, "astrid power %s set cpld fail!", action);
-		return false;
-	}
-
-	k_msleep(DC_ON_DELAY_TIMMING);
-
-	if (sgpio_get(MODULE_PWRGD) != (onoff ? GPIO_HIGH : GPIO_LOW)) {
+	if (!astrid_power_set_and_check(onoff)) {
 		shell_warn(shell, "astrid power %s fail!", action);
 		return false;
 	}
@@ -172,7 +144,7 @@ void cmd_astrid_power_on(const struct shell *shell, size_t argc, char **argv)
 		return;
 	}
 
-	astrid_power_set_and_check(shell, 1);
+	astrid_power_set_and_print(shell, 1);
 }
 
 void cmd_astrid_power_off(const struct shell *shell, size_t argc, char **argv)
@@ -181,7 +153,7 @@ void cmd_astrid_power_off(const struct shell *shell, size_t argc, char **argv)
 		return;
 	}
 
-	astrid_power_set_and_check(shell, 0);
+	astrid_power_set_and_print(shell, 0);
 }
 
 void cmd_astrid_power_cycle(const struct shell *shell, size_t argc, char **argv)
@@ -190,14 +162,14 @@ void cmd_astrid_power_cycle(const struct shell *shell, size_t argc, char **argv)
 		return;
 	}
 
-	if (!astrid_power_set_and_check(shell, 0)) {
+	if (!astrid_power_set_and_print(shell, 0)) {
 		shell_warn(shell, "astrid power cycle abort!");
 		return;
 	}
 
 	k_msleep(POWER_CYCLE_OFF_DELAY_MS);
 
-	astrid_power_set_and_check(shell, 1);
+	astrid_power_set_and_print(shell, 1);
 }
 
 /*

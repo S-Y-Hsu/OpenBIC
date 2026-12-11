@@ -17,6 +17,8 @@
 #include "libutil.h"
 #include "plat_util.h"
 #include "plat_i2c.h"
+#include "plat_cpld.h"
+#include "plat_gpio.h"
 #include "plat_pldm_sensor.h"
 #include "plat_hook.h"
 #include <logging/log.h>
@@ -135,4 +137,48 @@ void vr_mux_release(uint8_t sensor_num)
 
 	if (k_mutex_unlock(&vr_mux_mutex))
 		LOG_ERR("Failed to release vr mux, sensor: 0x%x", sensor_num);
+}
+
+bool is_1step_mode(bool *enable)
+{
+	CHECK_NULL_ARG_WITH_RETURN(enable, false);
+
+	uint8_t data = 0;
+
+	if (!plat_read_cpld(CPLD_OFFSET_VR_1STEP_FUNC_EN, &data, 1))
+		return false;
+
+	*enable = !!(data & BIT(VR_1STEP_FUNC_EN_BIT));
+	return true;
+}
+
+/* Set MMC power enable, wait for the sequence, then check MODULE_PWRGD.
+ * MMC_PWR_EN has no effect while the CPLD is in 1-step mode. */
+bool astrid_power_set_and_check(uint8_t onoff)
+{
+	uint8_t val = onoff ? 0x80 : 0x00;
+
+	if (!plat_write_cpld(CPLD_OFFSET_MMC_PWR_EN, &val)) {
+		LOG_ERR("astrid power %s set cpld fail", onoff ? "on" : "off");
+		return false;
+	}
+
+	k_msleep(DC_ON_DELAY_TIMMING);
+
+	if (sgpio_get(MODULE_PWRGD) != (onoff ? GPIO_HIGH : GPIO_LOW)) {
+		LOG_ERR("astrid power %s fail, unexpected MODULE_PWRGD", onoff ? "on" : "off");
+		return false;
+	}
+
+	return true;
+}
+
+bool astrid_power_cycle(void)
+{
+	if (!astrid_power_set_and_check(0))
+		return false;
+
+	k_msleep(POWER_CYCLE_OFF_DELAY_MS);
+
+	return astrid_power_set_and_check(1);
 }
