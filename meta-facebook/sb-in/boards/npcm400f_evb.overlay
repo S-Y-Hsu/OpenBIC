@@ -11,8 +11,22 @@
 	current-speed = <57600>;
 };
 
+/* CR_UART2 (J6/K6) -> HAMSA UART0 */
 &uart1 {
- status = "disabled";
+	status = "okay";
+	current-speed = <57600>;
+};
+
+/* CR_UART3 (M2/L2) -> HAMSA UART1 */
+&uart2 {
+	status = "okay";
+	current-speed = <57600>;
+};
+
+/* CR_UART4 (M3/L3) -> HAMSA UART2 */
+&uart3 {
+	status = "okay";
+	current-speed = <57600>;
 };
 
 &i2c1a {
