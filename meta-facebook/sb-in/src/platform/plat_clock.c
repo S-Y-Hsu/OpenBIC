@@ -21,6 +21,7 @@
 
 #include "libutil.h"
 #include "pldm_firmware_update.h"
+#include "plat_class.h"
 #include "plat_clock.h"
 #include "plat_gpio.h"
 #include "plat_hook.h"
@@ -48,16 +49,19 @@ enum CLK_PATH {
 typedef struct {
 	uint8_t comp_id;
 	const char *name;
+	uint8_t bus;
 	enum CLK_PATH path;
+	bool evb_only;
 	uint32_t eeprom_size;
 	uint16_t page_size;
 	uint8_t offset_size; // 1: offset bit 10~8 go to the device address (0x50~0x57)
 } clk_update_cfg_t;
 
 /* ===== Path switch =====
- * EN_MMC_CLKGEN_SW_R: U86 EEPROM (M24C16, 0x50~0x57)
- * MMC_U684_OE:        U618 itself (0x08) and its EEPROM (M24256, 0x50)
- * Both EEPROMs answer 0x50 on the same bus, so never open the two paths together.
+ * EN_MMC_CLKGEN_SW_R: U86 EEPROM (bus3, M24C16, 0x50~0x57)
+ *                     and U200045 EEPROM (bus2, M24C16, 0x50~0x57, EVB only)
+ * MMC_U684_OE:        U618 itself (0x08) and its EEPROM (bus3, M24256, 0x50)
+ * U86 and U618 EEPROMs answer 0x50 on the same bus, so never open the two paths together.
  */
 static int clk_path_select(enum CLK_PATH path)
 {
@@ -84,6 +88,7 @@ static const clk_update_cfg_t clk_update_table[] = {
 	{
 		.comp_id = COMPNT_CLK_U618,
 		.name = "U618",
+		.bus = I2C_BUS3,
 		.path = CLK_PATH_U618,
 		.eeprom_size = 0x8000, // M24256
 		.page_size = 64,
@@ -92,7 +97,18 @@ static const clk_update_cfg_t clk_update_table[] = {
 	{
 		.comp_id = COMPNT_CLK_U86,
 		.name = "U86",
+		.bus = I2C_BUS3,
 		.path = CLK_PATH_U86,
+		.eeprom_size = 0x800, // M24C16
+		.page_size = 16,
+		.offset_size = 1,
+	},
+	{
+		.comp_id = COMPNT_CLK_U200045,
+		.name = "U200045",
+		.bus = I2C_BUS2,
+		.path = CLK_PATH_U86, // same switch as U86
+		.evb_only = true,
 		.eeprom_size = 0x800, // M24C16
 		.page_size = 16,
 		.offset_size = 1,
@@ -105,7 +121,7 @@ static bool clk_image_written;
 /* ===== EEPROM ===== */
 static void clk_eeprom_set_offset(I2C_MSG *msg, const clk_update_cfg_t *cfg, uint32_t offset)
 {
-	msg->bus = CLK_I2C_BUS;
+	msg->bus = cfg->bus;
 	msg->target_addr = CLK_EEPROM_ADDR;
 
 	if (cfg->offset_size == 1) {
@@ -193,6 +209,11 @@ uint8_t pldm_pre_clk_update(void *fw_update_param)
 		return 1;
 	}
 
+	if (cfg->evb_only && get_asic_board_id() != ASIC_BOARD_ID_EVB) {
+		LOG_ERR("CLK %s only exists on EVB", cfg->name);
+		return 1;
+	}
+
 	if (!is_mb_dc_on()) {
 		LOG_ERR("CLK %s update requires DC on", cfg->name);
 		return 1;
@@ -205,7 +226,7 @@ uint8_t pldm_pre_clk_update(void *fw_update_param)
 		return 1;
 	}
 
-	p->bus = CLK_I2C_BUS;
+	p->bus = cfg->bus;
 	p->addr = CLK_EEPROM_ADDR;
 
 	clk_set_polling(false);
@@ -301,7 +322,7 @@ uint8_t pldm_post_clk_update(void *fw_update_param)
 		goto exit;
 	}
 
-	// TODO: check APLL lock of U86 / U618, reuse the clock code not merged here yet
+	// TODO: check APLL lock of U86 / U618 / U200045, reuse the clock code not merged here yet
 
 	LOG_INF("CLK %s EEPROM update completed", cfg->name);
 	result = 0;

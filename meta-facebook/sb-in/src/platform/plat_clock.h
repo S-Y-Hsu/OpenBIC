@@ -22,9 +22,8 @@
 
 #include "plat_i2c.h"
 
-#define CLK_I2C_BUS I2C_BUS3
-
-#define CLK_GEN_100M_U86_ADDR (0x12 >> 1) // RC210xx
+#define CLK_GEN_100M_U86_ADDR (0x12 >> 1) // RC210xx, bus3
+#define CLK_GEN_U200045_ADDR (0x12 >> 1) // RC210xx, bus2, EVB only
 #define CLK_GEN_312_5M_U618_ADDR (0x10 >> 1) // only visible while MMC_U684_OE is high
 
 /* PLDM FW update: program the EEPROM behind each clock generator */

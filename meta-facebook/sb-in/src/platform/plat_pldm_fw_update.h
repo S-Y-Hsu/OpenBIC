@@ -47,6 +47,7 @@ enum FIRMWARE_COMPONENT {
 	COMPNT_HAMSA,
 	COMPNT_CLK_U618,
 	COMPNT_CLK_U86,
+	COMPNT_CLK_U200045,
 };
 
 bool plat_set_asic_reset(bool hold);
