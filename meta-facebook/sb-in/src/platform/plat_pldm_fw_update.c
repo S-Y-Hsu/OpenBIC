@@ -622,6 +622,7 @@ pldm_fw_update_info_t PLDMUPDATE_FW_CONFIG_TABLE[] = {
 	},
 	CLK_COMPONENT_DEF(COMPNT_CLK_U618),
 	CLK_COMPONENT_DEF(COMPNT_CLK_U86),
+	CLK_COMPONENT_DEF(COMPNT_CLK_U200045),
 };
 
 uint8_t plat_pldm_query_device_identifiers(const uint8_t *buf, uint16_t len, uint8_t *resp,
@@ -738,9 +739,10 @@ void load_pldmupdate_comp_config(void)
 
 	size_t filtered_count = 0;
 	for (size_t i = 0; i < comp_config_count; i++) {
-		// P3V3_OSFP VR only exists on EVB
+		// P3V3_OSFP VR and U200045 clock only exist on EVB
 		if ((get_asic_board_id() != ASIC_BOARD_ID_EVB) &&
-		    PLDMUPDATE_FW_CONFIG_TABLE[i].comp_identifier == COMPNT_VR_3V3)
+		    (PLDMUPDATE_FW_CONFIG_TABLE[i].comp_identifier == COMPNT_VR_3V3 ||
+		     PLDMUPDATE_FW_CONFIG_TABLE[i].comp_identifier == COMPNT_CLK_U200045))
 			continue;
 
 		comp_config[filtered_count++] = PLDMUPDATE_FW_CONFIG_TABLE[i];
