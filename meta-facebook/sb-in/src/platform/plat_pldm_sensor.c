@@ -18,6 +18,7 @@
 #include "sensor.h"
 #include "tmp431.h"
 #include "pldm_sensor.h"
+#include "pldm_oem.h"
 #include "plat_hook.h"
 #include "plat_i2c.h"
 #include "plat_util.h"
@@ -14033,6 +14034,49 @@ bool get_plat_sensor_temp_polling_enable_flag()
 bool get_plat_sensor_vr_polling_enable_flag()
 {
 	return plat_sensor_vr_polling_enable_flag;
+}
+
+/* PLDM OEM 0x04: BMC enables(1)/disables(0) MMC sensor polling, overrides the weak common one */
+uint8_t sensor_polling_cmd(void *mctp_inst, uint8_t *buf, uint16_t len, uint8_t instance_id,
+			   uint8_t *resp, uint16_t *resp_len, void *ext_params)
+{
+	CHECK_NULL_ARG_WITH_RETURN(mctp_inst, PLDM_ERROR);
+	CHECK_NULL_ARG_WITH_RETURN(buf, PLDM_ERROR);
+	CHECK_NULL_ARG_WITH_RETURN(resp, PLDM_ERROR);
+	CHECK_NULL_ARG_WITH_RETURN(resp_len, PLDM_ERROR);
+	CHECK_NULL_ARG_WITH_RETURN(ext_params, PLDM_ERROR);
+
+	struct _sensor_polling_cmd_req *req_p = (struct _sensor_polling_cmd_req *)buf;
+	struct _sensor_polling_cmd_resp *resp_p = (struct _sensor_polling_cmd_resp *)resp;
+
+	set_iana(resp_p->iana, sizeof(resp_p->iana));
+	resp_p->set_value = 0;
+	*resp_len = sizeof(struct _sensor_polling_cmd_resp);
+
+	if (len < sizeof(*req_p)) {
+		LOG_WRN("sensor_polling request len %d is invalid", len);
+		resp_p->completion_code = PLDM_ERROR_INVALID_LENGTH;
+		return PLDM_SUCCESS;
+	}
+
+	if (check_iana(req_p->iana) == PLDM_ERROR) {
+		resp_p->completion_code = PLDM_ERROR_INVALID_DATA;
+		return PLDM_SUCCESS;
+	}
+
+	if (req_p->set_value > 1) {
+		LOG_ERR("set sensor_polling:%x is out of range", req_p->set_value);
+		resp_p->completion_code = PLDM_ERROR_INVALID_DATA;
+		return PLDM_SUCCESS;
+	}
+
+	set_plat_sensor_polling_enable_flag(req_p->set_value);
+
+	LOG_INF("set sensor_polling:%x success", req_p->set_value);
+	resp_p->completion_code = PLDM_SUCCESS;
+	resp_p->set_value = req_p->set_value;
+
+	return PLDM_SUCCESS;
 }
 
 uint8_t get_plat_sensor_one_step_enable_flag()
