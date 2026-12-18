@@ -38,6 +38,7 @@
 
 #include <zephyr.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/sys_io.h>
 #include <shell/shell.h>
 #include "hal_gpio.h"
@@ -419,6 +420,11 @@ static void print_pltrst_state(const struct shell *shell)
 		    !!(val & MSWCTL1_HPWRON), sys_read8(SCFG_BASE + SCFG_RSTCTL));
 }
 
+/* cfg: gpio_set() per plat_gpio_cfg, pu: input + internal pull-up, pp: push-pull high */
+enum pltrst_high_mode { PLTRST_HIGH_CFG, PLTRST_HIGH_PU, PLTRST_HIGH_PP };
+static const char *const pltrst_high_mode_name[] = { "cfg", "pu", "pp" };
+static uint8_t pltrst_high_mode = PLTRST_HIGH_CFG;
+
 static int pltrst_drive(const struct shell *shell, uint8_t gpio_num, uint8_t level)
 {
 	if (gpio_num >= TOTAL_GPIO_NUM) {
@@ -426,10 +432,39 @@ static int pltrst_drive(const struct shell *shell, uint8_t gpio_num, uint8_t lev
 		return -EINVAL;
 	}
 
-	CHECK(shell, gpio_conf(gpio_num, GPIO_OUTPUT));
-	CHECK(shell, gpio_set(gpio_num, level));
-	shell_print(shell, "GPIO %u -> %s (PLTRST# %s)", gpio_num, level ? "high" : "low",
-		    level ? "deassert" : "assert");
+	if (level == GPIO_HIGH && pltrst_high_mode == PLTRST_HIGH_PU) {
+		CHECK(shell, gpio_conf(gpio_num, GPIO_INPUT | GPIO_PULL_UP));
+	} else if (level == GPIO_HIGH && pltrst_high_mode == PLTRST_HIGH_PP) {
+		CHECK(shell, gpio_conf(gpio_num, GPIO_OUTPUT_HIGH));
+	} else {
+		CHECK(shell, gpio_conf(gpio_num, GPIO_OUTPUT));
+		CHECK(shell, gpio_set(gpio_num, level));
+	}
+	k_msleep(1);
+	shell_print(shell, "GPIO %u -> %s (PLTRST# %s), high mode %s, pin reads %d", gpio_num,
+		    level ? "high" : "low", level ? "deassert" : "assert",
+		    pltrst_high_mode_name[pltrst_high_mode], gpio_get(gpio_num));
+	return 0;
+}
+
+/* highmode [cfg|pu|pp]: how pltrst/bringup drive high */
+static int cmd_crm_highmode(const struct shell *shell, size_t argc, char **argv)
+{
+	if (argc > 1) {
+		int i;
+
+		for (i = 0; i < ARRAY_SIZE(pltrst_high_mode_name); i++) {
+			if (!strcmp(argv[1], pltrst_high_mode_name[i])) {
+				pltrst_high_mode = i;
+				break;
+			}
+		}
+		if (i == ARRAY_SIZE(pltrst_high_mode_name)) {
+			shell_error(shell, "Usage: highmode [cfg|pu|pp]");
+			return -EINVAL;
+		}
+	}
+	shell_print(shell, "high mode: %s", pltrst_high_mode_name[pltrst_high_mode]);
 	return 0;
 }
 
@@ -501,14 +536,44 @@ static int cmd_crm_bringup(const struct shell *shell, size_t argc, char **argv)
 	return cmd_crm_probe(shell, 1, NULL);
 }
 
+/* gpioregs <gpio_num>: byte-wise GPIO port registers ("md" reads 32 bits, which is not valid here) */
+static int cmd_crm_gpioregs(const struct shell *shell, size_t argc, char **argv)
+{
+	static const char *const reg_name[] = { "PDOUT", "PDIN", "PDIR",  "PPULL",
+						"PPUD",	 "PENVDD", "PTYPE" };
+	uint32_t gpio_num = strtoul(argv[1], NULL, 0);
+
+	if (gpio_num >= TOTAL_GPIO_NUM) {
+		shell_error(shell, "Invalid gpio number %u", gpio_num);
+		return -EINVAL;
+	}
+
+	uint32_t base = GPIO_GROUP_REG_ACCESS[gpio_num / GPIO_GROUP_SIZE];
+	uint8_t bit = gpio_num % GPIO_GROUP_SIZE;
+
+	shell_print(shell, "GPIO%X%u (num %u), port base 0x%08x", gpio_num / GPIO_GROUP_SIZE, bit,
+		    gpio_num, base);
+	for (int i = 0; i < ARRAY_SIZE(reg_name); i++) {
+		uint8_t val = sys_read8(base + i);
+
+		shell_print(shell, "  %-6s 0x%02x, this pin: %d", reg_name[i], val,
+			    !!(val & BIT(bit)));
+	}
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	sub_hamsa_crm_cmds,
+	SHELL_CMD_ARG(gpioregs, NULL, "Dump GPIO port registers: gpioregs <gpio_num>",
+		      cmd_crm_gpioregs, 2, 0),
 	SHELL_CMD_ARG(bringup, NULL,
 		      "PLTRST# low->high via GPIO, then init + probe: bringup <gpio_num> [baud]",
 		      cmd_crm_bringup, 2, 1),
 	SHELL_CMD_ARG(pltrst, NULL,
 		      "Show PLTRST state / drive G2 GPIO: pltrst [gpio_num [0|1]]",
 		      cmd_crm_pltrst, 1, 2),
+	SHELL_CMD_ARG(highmode, NULL, "How pltrst/bringup drive high: highmode [cfg|pu|pp]",
+		      cmd_crm_highmode, 1, 1),
 	SHELL_CMD_ARG(rstmode, NULL, "Get/set RSTCTL.PLTRST_MODE: rstmode [0|1]",
 		      cmd_crm_rstmode, 1, 1),
 	SHELL_CMD_ARG(cfg, NULL, "Raw SIO config register: cfg <index_hex> [value_hex]",
