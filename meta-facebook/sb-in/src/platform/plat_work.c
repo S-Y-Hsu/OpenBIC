@@ -260,14 +260,16 @@ static int clk_buf_losb_sync(struct plat_work *pw)
 		return -EIO;
 
 	val &= CLK_BUF_LOSB_MASK;
+	if (gpio_get(BUFF3_100M_LOSB_MMC) == GPIO_HIGH)
+		val |= BIT(3);
+
 	if (synced && val == last_val)
 		return 0;
 
 	sgpio_set(wMMC_SGPIO_BUFF0_100M_LOSB_N, (val & BIT(0)) ? GPIO_HIGH : GPIO_LOW);
 	sgpio_set(wMMC_SGPIO_BUFF1_100M_LOSB_N, (val & BIT(1)) ? GPIO_HIGH : GPIO_LOW);
 	sgpio_set(wMMC_SGPIO_BUFF2_100M_LOSB_N, (val & BIT(2)) ? GPIO_HIGH : GPIO_LOW);
-	sgpio_set(wMMC_SGPIO_BUFF3_100M_LOSB_N,
-		  gpio_get(BUFF3_100M_LOSB_MMC) == GPIO_HIGH ? GPIO_HIGH : GPIO_LOW);
+	sgpio_set(wMMC_SGPIO_BUFF3_100M_LOSB_N, (val & BIT(3)) ? GPIO_HIGH : GPIO_LOW);
 
 	last_val = val;
 	synced = true;
