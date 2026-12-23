@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <string.h>
 #include <logging/log.h>
+#include <sys/byteorder.h>
 
 #include "libutil.h"
 #include "pldm_firmware_update.h"
@@ -35,16 +36,11 @@ LOG_MODULE_REGISTER(plat_clock);
 
 #define CLK_I2C_RETRY 3
 #define CLK_WAIT_POLLING_END_MS 1000
+#define CLK_LOCK_TIMEOUT_MS 1000
 
 #define CLK_EEPROM_ADDR 0x50 // both EEPROMs, see clk_path_select()
 #define CLK_EEPROM_WRITE_DELAY_MS 6
 #define CLK_EEPROM_MAX_PAGE_SIZE 64
-
-enum CLK_PATH {
-	CLK_PATH_NONE,
-	CLK_PATH_U86,
-	CLK_PATH_U618,
-};
 
 typedef struct {
 	uint8_t comp_id;
@@ -59,7 +55,8 @@ typedef struct {
 
 /* ===== Path switch =====
  * EN_MMC_CLKGEN_SW_R: U86 EEPROM (bus3, M24C16, 0x50~0x57)
- *                     and U200045 EEPROM (bus2, M24C16, 0x50~0x57, EVB only)
+ *                     and U200045 itself (bus2, 0x09) and its EEPROM (bus2, M24C16, 0x50~0x57),
+ *                     U200045 is EVB only
  * MMC_U684_OE:        U618 itself (0x08) and its EEPROM (bus3, M24256, 0x50)
  * U86 and U618 EEPROMs answer 0x50 on the same bus, so never open the two paths together.
  */
@@ -115,6 +112,10 @@ static const clk_update_cfg_t clk_update_table[] = {
 	},
 };
 
+/* clk_mutex protects the path switch, clk_updating and the U86/U200045 offset size.
+ * An update spans several PLDM commands, so clk_updating keeps the path reserved in between.
+ */
+K_MUTEX_DEFINE(clk_mutex);
 static const clk_update_cfg_t *clk_updating; // set by pre-update, cleared by post-update
 static bool clk_image_written;
 
@@ -181,6 +182,23 @@ static int clk_eeprom_write_page(const clk_update_cfg_t *cfg, uint32_t offset, c
 	return 0;
 }
 
+static int clk_update_reserve(const clk_update_cfg_t *cfg)
+{
+	if (k_mutex_lock(&clk_mutex, K_MSEC(CLK_LOCK_TIMEOUT_MS)))
+		return -EBUSY;
+
+	clk_updating = cfg;
+	k_mutex_unlock(&clk_mutex);
+	return 0;
+}
+
+static void clk_update_release(void)
+{
+	k_mutex_lock(&clk_mutex, K_FOREVER);
+	clk_updating = NULL;
+	k_mutex_unlock(&clk_mutex);
+}
+
 static void clk_set_polling(bool enable)
 {
 	set_plat_sensor_polling_enable_flag(enable);
@@ -195,8 +213,6 @@ uint8_t pldm_pre_clk_update(void *fw_update_param)
 	pldm_fw_update_param_t *p = (pldm_fw_update_param_t *)fw_update_param;
 	const clk_update_cfg_t *cfg = NULL;
 
-	// the framework calls post-update even if pre-update fails
-	clk_updating = NULL;
 	clk_image_written = false;
 
 	for (size_t i = 0; i < ARRAY_SIZE(clk_update_table); i++) {
@@ -226,6 +242,11 @@ uint8_t pldm_pre_clk_update(void *fw_update_param)
 		return 1;
 	}
 
+	if (clk_update_reserve(cfg)) {
+		LOG_ERR("CLK %s path is in use", cfg->name);
+		return 1;
+	}
+
 	p->bus = cfg->bus;
 	p->addr = CLK_EEPROM_ADDR;
 
@@ -240,11 +261,11 @@ uint8_t pldm_pre_clk_update(void *fw_update_param)
 	if (ret) {
 		LOG_ERR("CLK %s prepare update failed (%d)", cfg->name, ret);
 		clk_path_select(CLK_PATH_NONE);
+		clk_update_release();
 		clk_set_polling(true);
 		return 1;
 	}
 
-	clk_updating = cfg;
 	LOG_INF("CLK %s EEPROM update path is ready", cfg->name);
 	return 0;
 }
@@ -301,7 +322,6 @@ uint8_t pldm_post_clk_update(void *fw_update_param)
 		LOG_ERR("CLK update was not started");
 		return 1;
 	}
-	clk_updating = NULL;
 
 	uint8_t result = 1;
 
@@ -328,24 +348,43 @@ uint8_t pldm_post_clk_update(void *fw_update_param)
 	result = 0;
 
 exit:
+	clk_update_release();
 	clk_set_polling(true);
 	return result;
 }
 
-/* ===== Clock status ===== */
+/* ===== Clock access ===== */
+/* RC190xx (U85/U690/U712/U88) */
+#define RC190XX_LOS_EVENT_REG 0x27
+#define RC190XX_LOS_EVENT_BIT 1 // write 1 to clear; bit0 toggles the write lock, keep it 0
+
+/* RC210xx (U86/U200045) */
+#define RC210XX_SSI_GLOBAL_CNFG_REG 0x26
+#define RC210XX_ONE_BYTE_OFFSET 0x01
+#define RC210XX_TWO_BYTE_OFFSET 0x05
+#define RC210XX_APLL_STS_REG 0x013F
+
+/* RC38108 (U618) */
+#define RC38108_APLL_STS_REG 0x00BD
+#define RC38108_DPLL0_STS_REG 0x0580
+
+#define CLK_LOCK_STS_BIT 0 // same bit in all the lock status registers above
+
 static const clock_compnt_mapping clock_compnt_mapping_table[] = {
-	{ CLK_BUF_100M_U85, I2C_BUS1, CLK_BUF_100M_U85_ADDR, CLK_TYPE_BUF_100M,
-	  "CLK_BUF_100M_U85" },
-	{ CLK_BUF_100M_U690, I2C_BUS1, CLK_BUF_100M_U690_ADDR, CLK_TYPE_BUF_100M,
-	  "CLK_BUF_100M_U690" },
-	{ CLK_GEN_100M_U86, I2C_BUS3, CLK_GEN_100M_U86_ADDR, CLK_TYPE_GEN_100M,
-	  "CLK_GEN_100M_U86" },
+	{ CLK_BUF_100M_U85, I2C_BUS1, CLK_BUF_100M_U85_ADDR, CLK_TYPE_BUF_100M, CLK_PATH_NONE,
+	  false, "CLK_BUF_100M_U85" },
+	{ CLK_BUF_100M_U690, I2C_BUS1, CLK_BUF_100M_U690_ADDR, CLK_TYPE_BUF_100M, CLK_PATH_NONE,
+	  false, "CLK_BUF_100M_U690" },
+	{ CLK_GEN_100M_U86, I2C_BUS3, CLK_GEN_100M_U86_ADDR, CLK_TYPE_GEN_100M, CLK_PATH_NONE,
+	  false, "CLK_GEN_100M_U86" },
 	{ CLK_GEN_312_5M_U618, I2C_BUS3, CLK_GEN_312_5M_U618_ADDR, CLK_TYPE_GEN_312_5M,
-	  "CLK_GEN_312_5M_U618" },
-	{ CLK_BUF_100M_U712, I2C_BUS3, CLK_BUF_100M_U712_ADDR, CLK_TYPE_BUF_100M,
-	  "CLK_BUF_100M_U712" },
-	{ CLK_BUF_100M_U88, I2C_BUS3, CLK_BUF_100M_U88_ADDR, CLK_TYPE_BUF_100M,
-	  "CLK_BUF_100M_U88" },
+	  CLK_PATH_U618, false, "CLK_GEN_312_5M_U618" },
+	{ CLK_BUF_100M_U712, I2C_BUS3, CLK_BUF_100M_U712_ADDR, CLK_TYPE_BUF_100M, CLK_PATH_NONE,
+	  false, "CLK_BUF_100M_U712" },
+	{ CLK_BUF_100M_U88, I2C_BUS3, CLK_BUF_100M_U88_ADDR, CLK_TYPE_BUF_100M, CLK_PATH_NONE,
+	  false, "CLK_BUF_100M_U88" },
+	{ CLK_GEN_100M_U200045, I2C_BUS2, CLK_GEN_100M_U200045_ADDR, CLK_TYPE_GEN_100M,
+	  CLK_PATH_U86, true, "CLK_GEN_100M_U200045" },
 };
 
 BUILD_ASSERT(ARRAY_SIZE(clock_compnt_mapping_table) == CLK_COMPONENT_MAX,
@@ -357,6 +396,13 @@ const clock_compnt_mapping *clock_get_info(uint8_t index)
 		return NULL;
 
 	return &clock_compnt_mapping_table[index];
+}
+
+bool clock_is_supported(uint8_t index)
+{
+	const clock_compnt_mapping *info = clock_get_info(index);
+
+	return info && (!info->evb_only || get_asic_board_id() == ASIC_BOARD_ID_EVB);
 }
 
 bool clock_name_get(uint8_t index, const char **name)
@@ -388,178 +434,247 @@ bool clock_enum_get(const char *name, uint8_t *index)
 	return false;
 }
 
-/* Read a register with a 2-byte offset (HSB first) */
-static bool clk_read_2byte_offset(uint8_t bus, uint8_t addr, uint16_t offset, uint8_t *data)
+/* Lock the clock access and open the path if the clock is behind a switch */
+static int clk_access_begin(const clock_compnt_mapping *info)
 {
-	I2C_MSG i2c_msg = { 0 };
-	i2c_msg.bus = bus;
-	i2c_msg.target_addr = addr;
-	i2c_msg.tx_len = 2;
-	i2c_msg.rx_len = 1;
-	i2c_msg.data[0] = (offset >> 8) & 0xFF;
-	i2c_msg.data[1] = offset & 0xFF;
+	if (k_mutex_lock(&clk_mutex, K_MSEC(CLK_LOCK_TIMEOUT_MS)))
+		return -EBUSY;
 
-	if (i2c_master_read_without_error_log(&i2c_msg, CLK_I2C_RETRY))
-		return false;
+	int ret = 0;
+	if (clk_updating)
+		ret = -EBUSY;
+	else if (info->path != CLK_PATH_NONE && clk_path_select(info->path))
+		ret = -EIO;
 
-	*data = i2c_msg.data[0];
-	return true;
+	if (ret == -EIO)
+		clk_path_select(CLK_PATH_NONE);
+	if (ret)
+		k_mutex_unlock(&clk_mutex);
+
+	return ret;
 }
 
-uint8_t clk_100mhz_get_lock_status_u86(void)
+/* Return the access result, or -EIO if the path can not be closed */
+static int clk_access_end(const clock_compnt_mapping *info, int ret)
 {
-/* RC210xx: switch to 2-byte address mode to access APLL status */
-#define SSI_GLOBAL_CNFG_REG 0x26
-#define SET_TWO_BYTE_ADDRESS 0x05
-#define SET_ONE_BYTE_ADDRESS 0x01
-#define U86_APLL_STS_REG 0x013F
-	uint8_t bus = I2C_BUS3;
-	uint8_t addr = CLK_GEN_100M_U86_ADDR;
-	uint8_t write_data = SET_TWO_BYTE_ADDRESS;
-	uint8_t sts = 0;
-	bool read_ok;
+	if (info->path != CLK_PATH_NONE && clk_path_select(CLK_PATH_NONE))
+		ret = -EIO;
 
-	if (!plat_i2c_write(bus, addr, SSI_GLOBAL_CNFG_REG, &write_data, 1)) {
-		LOG_ERR("Failed to set clock 0x%02x to 2-byte address mode", addr);
-		return CLK_LOCK_STATUS_READ_FAIL;
+	k_mutex_unlock(&clk_mutex);
+	return ret;
+}
+
+static int clk_i2c_read(const clock_compnt_mapping *info, uint16_t offset, uint8_t offset_size,
+			uint8_t *data, uint8_t len)
+{
+	I2C_MSG msg = { 0 };
+	msg.bus = info->bus;
+	msg.target_addr = info->addr;
+	msg.tx_len = offset_size;
+	msg.rx_len = len;
+
+	if (offset_size == 2)
+		sys_put_be16(offset, msg.data);
+	else
+		msg.data[0] = offset;
+
+	if (i2c_master_read(&msg, CLK_I2C_RETRY)) {
+		LOG_ERR("%s read failed, offset 0x%04x, len %u", info->name, offset, len);
+		return -EIO;
 	}
 
-	read_ok = clk_read_2byte_offset(bus, addr, U86_APLL_STS_REG, &sts);
-	if (!read_ok)
-		LOG_ERR("Failed to read clock 0x%02x APLL lock status", addr);
+	memcpy(data, msg.data, len);
+	return 0;
+}
 
-	/* Always switch back to 1-byte address mode */
-	write_data = SET_ONE_BYTE_ADDRESS;
-	if (!plat_i2c_write(bus, addr, SSI_GLOBAL_CNFG_REG, &write_data, 1)) {
-		LOG_ERR("Failed to set clock 0x%02x to 1-byte address mode", addr);
-		return CLK_LOCK_STATUS_READ_FAIL;
+static int clk_i2c_write(const clock_compnt_mapping *info, uint16_t offset, uint8_t offset_size,
+			 const uint8_t *data, uint8_t len)
+{
+	I2C_MSG msg = { 0 };
+	msg.bus = info->bus;
+	msg.target_addr = info->addr;
+	msg.tx_len = offset_size + len;
+
+	if (offset_size == 2)
+		sys_put_be16(offset, msg.data);
+	else
+		msg.data[0] = offset;
+	memcpy(&msg.data[offset_size], data, len);
+
+	if (i2c_master_write(&msg, CLK_I2C_RETRY)) {
+		LOG_ERR("%s write failed, offset 0x%04x, len %u", info->name, offset, len);
+		return -EIO;
 	}
 
-	if (!read_ok)
-		return CLK_LOCK_STATUS_READ_FAIL;
-
-	return sts & BIT(0); // bit0: APLL lock status
+	return 0;
 }
 
-uint8_t clk_312_5mhz_get_lock_status_u618(void)
+static int rc210xx_set_offset_size(const clock_compnt_mapping *info, uint8_t old_size,
+				   uint8_t new_size)
 {
-#define U618_APLL_STS_REG 0x00BD
-	uint8_t sts = 0;
+	uint8_t value = (new_size == 2) ? RC210XX_TWO_BYTE_OFFSET : RC210XX_ONE_BYTE_OFFSET;
 
-	if (!clk_read_2byte_offset(I2C_BUS3, CLK_GEN_312_5M_U618_ADDR, U618_APLL_STS_REG, &sts)) {
-		LOG_ERR("Failed to read 312.5MHz clock(U618) APLL lock status");
-		return CLK_LOCK_STATUS_READ_FAIL;
-	}
-
-	return sts & BIT(0); // bit0: APLL lock status
+	return clk_i2c_write(info, RC210XX_SSI_GLOBAL_CNFG_REG, old_size, &value, 1);
 }
 
-uint8_t clk_312_5mhz_get_dpll_lock_status_u618(void)
+/* Caller holds clk_mutex. write_data is NULL for a read. */
+static int clk_reg_xfer(const clock_compnt_mapping *info, uint16_t offset, uint8_t *read_data,
+			const uint8_t *write_data, uint8_t len)
 {
-#define U618_DPLL0_STS_REG 0x0580
-	uint8_t sts = 0;
-
-	if (!clk_read_2byte_offset(I2C_BUS3, CLK_GEN_312_5M_U618_ADDR, U618_DPLL0_STS_REG, &sts)) {
-		LOG_ERR("Failed to read 312.5MHz clock(U618) DPLL lock status");
-		return CLK_LOCK_STATUS_READ_FAIL;
-	}
-
-	return sts & BIT(0); // bit0: DPLL0 lock status
-}
-
-/* SMBus block read: data[0] is byte count, data[1] is register value */
-static bool clk_block_read_byte(uint8_t bus, uint8_t addr, uint8_t offset, uint8_t *value)
-{
-	I2C_MSG i2c_msg = { 0 };
-	i2c_msg.bus = bus;
-	i2c_msg.target_addr = addr;
-	i2c_msg.tx_len = 1;
-	i2c_msg.rx_len = 2;
-	i2c_msg.data[0] = offset;
-
-	if (i2c_master_read(&i2c_msg, CLK_I2C_RETRY))
-		return false;
-
-	*value = i2c_msg.data[1];
-	return true;
-}
-
-/* SMBus block write with 1 byte data */
-static bool clk_block_write_byte(uint8_t bus, uint8_t addr, uint8_t offset, uint8_t value)
-{
-	I2C_MSG i2c_msg = { 0 };
-	i2c_msg.bus = bus;
-	i2c_msg.target_addr = addr;
-	i2c_msg.tx_len = 3;
-	i2c_msg.rx_len = 0;
-	i2c_msg.data[0] = offset;
-	i2c_msg.data[1] = 1; // byte count
-	i2c_msg.data[2] = value;
-
-	if (i2c_master_write(&i2c_msg, CLK_I2C_RETRY))
-		return false;
-
-	return true;
-}
-
-bool clk_buf_get_los_event(uint8_t index, uint8_t *value)
-{
-	CHECK_NULL_ARG_WITH_RETURN(value, false);
-
-	const clock_compnt_mapping *info = clock_get_info(index);
-	if (!info || info->type != CLK_TYPE_BUF_100M)
-		return false;
-
-	if (!clk_block_read_byte(info->bus, info->addr,
-				 CLK_BUF_100M_WRITE_LOCK_CLEAR_LOS_EVENT_OFFSET, value)) {
-		LOG_ERR("Failed to read %s LOS event, bus: %d, addr: 0x%x, reg: 0x%x", info->name,
-			info->bus, info->addr, CLK_BUF_100M_WRITE_LOCK_CLEAR_LOS_EVENT_OFFSET);
-		return false;
-	}
-
-	return true;
-}
-
-/* Read the event register, write-1-to-clear only if the event bit is set */
-static int clk_clear_event(const clock_compnt_mapping *info, uint8_t offset, uint8_t event_bit,
-			   uint8_t clear_value)
-{
-	uint8_t value = 0;
-
-	if (!clk_block_read_byte(info->bus, info->addr, offset, &value)) {
-		LOG_ERR("Failed to read %s event, bus: %d, addr: 0x%x, reg: 0x%x", info->name,
-			info->bus, info->addr, offset);
-		return CLK_CLEAR_FAIL;
-	}
-
-	if (!(value & BIT(event_bit)))
-		return CLK_CLEAR_SUCCESS;
-
-	if (!clk_block_write_byte(info->bus, info->addr, offset, clear_value)) {
-		LOG_ERR("Failed to clear %s event, bus: %d, addr: 0x%x, reg: 0x%x", info->name,
-			info->bus, info->addr, offset);
-		return CLK_CLEAR_FAIL;
-	}
-
-	return CLK_CLEAR_SUCCESS;
-}
-
-int clear_clock_status(uint8_t index)
-{
-	const clock_compnt_mapping *info = clock_get_info(index);
-	if (!info)
-		return CLK_CLEAR_FAIL;
+	uint8_t buf[CLK_REG_MAX_LEN + 1] = { 0 };
+	int ret = 0;
 
 	switch (info->type) {
 	case CLK_TYPE_BUF_100M:
-		return clk_clear_event(info, CLK_BUF_100M_WRITE_LOCK_CLEAR_LOS_EVENT_OFFSET,
-				       CLK_BUF_100M_LOS_EVENT_BIT,
-				       CLK_BUF_100M_CLEAR_LOS_EVENT_VALUE);
-	case CLK_TYPE_GEN_100M:
-		return clk_clear_event(info, CLK_GEN_LOSMON_EVENT_OFFSET, CLK_GEN_LOSMON_EVENT_BIT,
-				       CLK_GEN_CLEAR_LOSMON_EVENT_VALUE);
-	case CLK_TYPE_GEN_312_5M:
-	default:
-		return CLK_CLEAR_NOT_SUPPORT;
+		// SMBus block access, the first byte is the byte count
+		if (write_data) {
+			buf[0] = len;
+			memcpy(&buf[1], write_data, len);
+			return clk_i2c_write(info, offset, 1, buf, len + 1);
+		}
+
+		ret = clk_i2c_read(info, offset, 1, buf, len + 1);
+		if (ret)
+			return ret;
+		if (buf[0] < len) {
+			LOG_ERR("%s only returns %u bytes in one read", info->name, buf[0]);
+			return -EINVAL;
+		}
+		memcpy(read_data, &buf[1], len);
+		return 0;
+
+	case CLK_TYPE_GEN_100M: {
+		if (offset <= UINT8_MAX)
+			return write_data ? clk_i2c_write(info, offset, 1, write_data, len) :
+					    clk_i2c_read(info, offset, 1, read_data, len);
+
+		ret = rc210xx_set_offset_size(info, 1, 2);
+		if (ret)
+			return ret;
+
+		ret = write_data ? clk_i2c_write(info, offset, 2, write_data, len) :
+				   clk_i2c_read(info, offset, 2, read_data, len);
+
+		// always switch back, even if the access failed
+		int restore_ret = rc210xx_set_offset_size(info, 2, 1);
+		return ret ? ret : restore_ret;
 	}
+
+	case CLK_TYPE_GEN_312_5M:
+		return write_data ? clk_i2c_write(info, offset, 2, write_data, len) :
+				    clk_i2c_read(info, offset, 2, read_data, len);
+
+	default:
+		return -ENOTSUP;
+	}
+}
+
+static int clk_reg_access(uint8_t index, uint16_t offset, uint8_t *read_data,
+			  const uint8_t *write_data, uint8_t len)
+{
+	const clock_compnt_mapping *info = clock_get_info(index);
+
+	if (!info || len == 0 || len > CLK_REG_MAX_LEN)
+		return -EINVAL;
+	if (info->type == CLK_TYPE_BUF_100M && offset > UINT8_MAX)
+		return -EINVAL;
+	if (!clock_is_supported(index))
+		return -ENOTSUP;
+
+	int ret = clk_access_begin(info);
+	if (ret)
+		return ret;
+
+	ret = clk_reg_xfer(info, offset, read_data, write_data, len);
+	return clk_access_end(info, ret);
+}
+
+int clock_reg_read(uint8_t index, uint16_t offset, uint8_t *data, uint8_t len)
+{
+	CHECK_NULL_ARG_WITH_RETURN(data, -EINVAL);
+
+	return clk_reg_access(index, offset, data, NULL, len);
+}
+
+int clock_reg_write(uint8_t index, uint16_t offset, const uint8_t *data, uint8_t len)
+{
+	CHECK_NULL_ARG_WITH_RETURN(data, -EINVAL);
+
+	return clk_reg_access(index, offset, NULL, data, len);
+}
+
+/* ===== Clock status ===== */
+static int clk_read_bit(uint8_t index, uint16_t offset, uint8_t bit, bool *value)
+{
+	uint8_t data = 0;
+	int ret = clock_reg_read(index, offset, &data, 1);
+
+	if (!ret)
+		*value = data & BIT(bit);
+
+	return ret;
+}
+
+int clock_get_apll_lock(uint8_t index, bool *locked)
+{
+	CHECK_NULL_ARG_WITH_RETURN(locked, -EINVAL);
+
+	const clock_compnt_mapping *info = clock_get_info(index);
+	if (!info)
+		return -EINVAL;
+
+	switch (info->type) {
+	case CLK_TYPE_GEN_100M:
+		return clk_read_bit(index, RC210XX_APLL_STS_REG, CLK_LOCK_STS_BIT, locked);
+	case CLK_TYPE_GEN_312_5M:
+		return clk_read_bit(index, RC38108_APLL_STS_REG, CLK_LOCK_STS_BIT, locked);
+	default:
+		return -ENOTSUP;
+	}
+}
+
+int clock_get_dpll_lock(uint8_t index, bool *locked)
+{
+	CHECK_NULL_ARG_WITH_RETURN(locked, -EINVAL);
+
+	const clock_compnt_mapping *info = clock_get_info(index);
+	if (!info)
+		return -EINVAL;
+	if (info->type != CLK_TYPE_GEN_312_5M)
+		return -ENOTSUP;
+
+	return clk_read_bit(index, RC38108_DPLL0_STS_REG, CLK_LOCK_STS_BIT, locked);
+}
+
+int clock_get_los_event(uint8_t index, bool *los)
+{
+	CHECK_NULL_ARG_WITH_RETURN(los, -EINVAL);
+
+	const clock_compnt_mapping *info = clock_get_info(index);
+	if (!info)
+		return -EINVAL;
+	if (info->type != CLK_TYPE_BUF_100M)
+		return -ENOTSUP;
+
+	return clk_read_bit(index, RC190XX_LOS_EVENT_REG, RC190XX_LOS_EVENT_BIT, los);
+}
+
+int clock_clear_los_event(uint8_t index)
+{
+	const uint8_t clear = BIT(RC190XX_LOS_EVENT_BIT);
+	bool los = false;
+
+	int ret = clock_get_los_event(index, &los);
+	if (ret || !los)
+		return ret;
+
+	ret = clock_reg_write(index, RC190XX_LOS_EVENT_REG, &clear, 1);
+	if (ret)
+		return ret;
+
+	ret = clock_get_los_event(index, &los);
+	if (ret)
+		return ret;
+
+	return los ? -EAGAIN : 0;
 }
