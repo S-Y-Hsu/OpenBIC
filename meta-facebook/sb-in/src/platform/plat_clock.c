@@ -37,6 +37,8 @@ LOG_MODULE_REGISTER(plat_clock);
 #define CLK_I2C_RETRY 3
 #define CLK_WAIT_POLLING_END_MS 1000
 #define CLK_LOCK_TIMEOUT_MS 1000
+#define CLK_PLL_LOCK_TIMEOUT_MS 2000 // after DC on; RC38108 start-up time is 31 ms max
+#define CLK_PLL_LOCK_POLL_MS 100
 
 #define CLK_EEPROM_ADDR 0x50 // both EEPROMs, see clk_path_select()
 #define CLK_EEPROM_WRITE_DELAY_MS 6
@@ -44,6 +46,7 @@ LOG_MODULE_REGISTER(plat_clock);
 
 typedef struct {
 	uint8_t comp_id;
+	uint8_t clk_index; // enum CLOCK_COMPONENT, for the PLL lock check after update
 	const char *name;
 	uint8_t bus;
 	enum CLK_PATH path;
@@ -84,6 +87,7 @@ static int clk_path_select(enum CLK_PATH path)
 static const clk_update_cfg_t clk_update_table[] = {
 	{
 		.comp_id = COMPNT_CLK_U618,
+		.clk_index = CLK_GEN_312_5M_U618,
 		.name = "U618",
 		.bus = I2C_BUS3,
 		.path = CLK_PATH_U618,
@@ -93,6 +97,7 @@ static const clk_update_cfg_t clk_update_table[] = {
 	},
 	{
 		.comp_id = COMPNT_CLK_U86,
+		.clk_index = CLK_GEN_100M_U86,
 		.name = "U86",
 		.bus = I2C_BUS3,
 		.path = CLK_PATH_U86,
@@ -102,6 +107,7 @@ static const clk_update_cfg_t clk_update_table[] = {
 	},
 	{
 		.comp_id = COMPNT_CLK_U200045,
+		.clk_index = CLK_GEN_100M_U200045,
 		.name = "U200045",
 		.bus = I2C_BUS2,
 		.path = CLK_PATH_U86, // same switch as U86
@@ -312,6 +318,37 @@ uint8_t pldm_clk_update(void *fw_update_param)
 	return 0;
 }
 
+static bool clk_wait_pll_locked(const clk_update_cfg_t *cfg)
+{
+	const clock_compnt_mapping *info = clock_get_info(cfg->clk_index);
+	bool check_dpll = (info->type == CLK_TYPE_GEN_312_5M);
+	bool apll = false;
+	bool dpll = false;
+	int apll_ret = 0;
+	int dpll_ret = 0;
+
+	for (int waited = 0;; waited += CLK_PLL_LOCK_POLL_MS) {
+		apll_ret = clock_get_apll_lock(cfg->clk_index, &apll);
+		if (check_dpll)
+			dpll_ret = clock_get_dpll_lock(cfg->clk_index, &dpll);
+
+		if (!apll_ret && apll && (!check_dpll || (!dpll_ret && dpll)))
+			return true;
+
+		if (waited >= CLK_PLL_LOCK_TIMEOUT_MS)
+			break;
+		k_msleep(CLK_PLL_LOCK_POLL_MS);
+	}
+
+	if (check_dpll)
+		LOG_ERR("CLK %s not locked after update: APLL %d (ret %d), DPLL %d (ret %d)",
+			cfg->name, apll, apll_ret, dpll, dpll_ret);
+	else
+		LOG_ERR("CLK %s not locked after update: APLL %d (ret %d)", cfg->name, apll,
+			apll_ret);
+	return false;
+}
+
 uint8_t pldm_post_clk_update(void *fw_update_param)
 {
 	ARG_UNUSED(fw_update_param);
@@ -342,13 +379,19 @@ uint8_t pldm_post_clk_update(void *fw_update_param)
 		goto exit;
 	}
 
-	// TODO: check APLL lock of U86 / U618 / U200045, reuse the clock code not merged here yet
-
-	LOG_INF("CLK %s EEPROM update completed", cfg->name);
 	result = 0;
 
 exit:
 	clk_update_release();
+
+	// lock check uses the normal clock access, so do it after release
+	if (!result) {
+		if (clk_wait_pll_locked(cfg))
+			LOG_INF("CLK %s EEPROM update completed", cfg->name);
+		else
+			result = 1;
+	}
+
 	clk_set_polling(true);
 	return result;
 }
