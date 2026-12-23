@@ -26,6 +26,7 @@ typedef struct _ina238_init_arg {
 	double r_shunt; /* Shunt resistor value. Unit: Ohm. */
 	uint8_t adc_range; /* IN+ and IN–, 0:±163.84 mV, 1:±40.96 mV */
 	uint8_t alert_latch; /*alert_latch, 0:Disable, 1:Enable */
+	uint16_t adc_config; /* ADC_CONFIG register value, 0: keep chip default */
 	double i_max; /* Expected maximum current */
 	// calculated data don't set
 	double cur_lsb;
@@ -50,6 +51,14 @@ enum INA238_OFFSET {
 	INA238_MANUFACTURER_ID_OFFSET = 0x3E,
 	INA238_DEVICE_ID_OFFSET = 0x3F,
 };
+
+/* DEVICE_ID[15:4] (DIEID) reset value identifying the part as an INA238.
+ * SQ52206 is register compatible with INA238 for the offsets both parts
+ * implement, but has no MANUFACTURER_ID/DEVICE_ID register, so this can be
+ * used to tell the two apart when they share a socket. DEVICE_ID[3:0]
+ * (REV_ID) is excluded from the check since it may change across silicon
+ * revisions. */
+#define INA238_DEVICE_ID_DIEID 0x238
 
 enum INA238_ADC_RANGE {
 	/* IN+ and IN–, 0:±163.84 mV, 1:±40.96 mV */
