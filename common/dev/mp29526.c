@@ -102,6 +102,18 @@ LOG_MODULE_REGISTER(mp29526);
 #define MP29526_PAGE_MFR_R1 0x05 /* MPS registers affecting Rail 1  */
 #define MP29526_PAGE_MFR_ALL 0x09 /* MPS registers, all rails       */
 
+/* ---- Page 9 : MPS registers, all rails ----------------------------------- */
+#define MP29526_REG_FW_CONFIG 0x0A /* block, 4B */
+#define MP29526_FW_CONFIG_LEN 4
+
+/*
+ * ---- Page 0 : peak telemetry setup --------------------------------------
+ * Per MPS, 0x0130 must be written to C4h on page 0 every time before reading
+ * READ_VOUT_MAX / READ_VOUT_MIN / READ_IOUT_PK, otherwise they read back 0.
+ */
+#define MP29526_REG_PEAK_SETUP 0xC4
+#define MP29526_PEAK_SETUP_VAL 0x0130
+
 /* =============================================================================
  * Register map
  * ========================================================================== */
@@ -198,6 +210,9 @@ LOG_MODULE_REGISTER(mp29526);
 
 /* Field masks - all confirmed against the register map */
 #define MP29526_READ_VOUT_MASK GENMASK(11, 0)
+#define MP29526_READ_VOUT_PEAK_MASK GENMASK(14, 0)
+#define MP29526_FW_CONFIG_MODE_MASK GENMASK(28, 27)
+#define MP29526_FW_CONFIG_MODE_SHIFT 27
 #define MP29526_PHASE_NUM_MASK GENMASK(4, 0)
 #define MP29526_LINEAR11_EXP_MASK GENMASK(15, 11)
 #define MP29526_LINEAR11_MANTISSA_MASK GENMASK(9, 0) /* bit10 is reserved */
@@ -754,6 +769,95 @@ bool mp29526_get_iout_oc_warn_limit(sensor_cfg *cfg, uint8_t rail, uint16_t *val
 bool mp29526_set_iout_oc_warn_limit(sensor_cfg *cfg, uint8_t rail, uint16_t value)
 {
 	return mp29526_set_iout_limit(cfg, rail, MP29526_REG_IOUT_OC_WARN_LIMIT, value);
+}
+
+/* =============================================================================
+ * VOUT max/min and IOUT peak telemetry
+ * ========================================================================== */
+
+/* FW_CONFIG (0Ah, page 9) bits[28:27]: 0 = HP, 1 = Intel, 2 = Dell, 3 = reserved */
+bool mp29526_get_fw_config_mode(sensor_cfg *cfg, uint8_t *mode)
+{
+	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
+	CHECK_NULL_ARG_WITH_RETURN(mode, false);
+
+	if (!mp29526_set_page(cfg->port, cfg->target_addr, MP29526_PAGE_MFR_ALL))
+		return false;
+
+	uint8_t data[MP29526_FW_CONFIG_LEN + 1] = { 0 };
+	if (!mp29526_i2c_read(cfg->port, cfg->target_addr, MP29526_REG_FW_CONFIG, data,
+			      sizeof(data)))
+		return false;
+
+	if (data[0] != MP29526_FW_CONFIG_LEN) {
+		LOG_ERR("VR[0x%x] FW_CONFIG block length %d, expected %d", cfg->num, data[0],
+			MP29526_FW_CONFIG_LEN);
+		return false;
+	}
+
+	uint32_t val = (uint32_t)data[1] | ((uint32_t)data[2] << 8) | ((uint32_t)data[3] << 16) |
+		       ((uint32_t)data[4] << 24);
+	*mode = (val & MP29526_FW_CONFIG_MODE_MASK) >> MP29526_FW_CONFIG_MODE_SHIFT;
+	return true;
+}
+
+/*
+ * READ_VOUT_MAX/MIN (D2h/D3h): volts, bits[14:0], 0.1 mV/LSB in HP mode and
+ * 1 mV/LSB in Intel and Dell mode (FW_CONFIG bits[28:27]).
+ * READ_IOUT_PK (D4h): amps, linear11.
+ */
+bool mp29526_get_peak(sensor_cfg *cfg, uint8_t rail, uint8_t reg, float *val)
+{
+	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
+	CHECK_NULL_ARG_WITH_RETURN(val, false);
+
+	float lsb = 0;
+	uint8_t fw_mode = 0;
+	switch (reg) {
+	case MP29526_REG_READ_VOUT_MAX:
+	case MP29526_REG_READ_VOUT_MIN:
+		if (!mp29526_get_fw_config_mode(cfg, &fw_mode))
+			return false;
+
+		if (fw_mode == MP29526_FW_CONFIG_MODE_HP || fw_mode == MP29526_FW_CONFIG_MODE_INTEL) {
+			lsb = 0.0001f;
+		} else if (fw_mode == MP29526_FW_CONFIG_MODE_DELL) {
+			lsb = 0.001f;
+		} else {
+			LOG_ERR("VR[0x%x] reg 0x%02x unsupported in FW_CONFIG mode %d", cfg->num,
+				reg, fw_mode);
+			return false;
+		}
+		break;
+	case MP29526_REG_READ_IOUT_PK:
+		break;
+	default:
+		LOG_ERR("VR[0x%x] reg 0x%02x is not a peak register", cfg->num, reg);
+		return false;
+	}
+
+	/* MPS-required setup before every peak read, see MP29526_REG_PEAK_SETUP */
+	if (!mp29526_set_page(cfg->port, cfg->target_addr, MP29526_PAGE_RAIL1))
+		return false;
+
+	uint8_t data[2] = { 0 };
+	put_le16(data, MP29526_PEAK_SETUP_VAL);
+	if (!mp29526_i2c_write(cfg->port, cfg->target_addr, MP29526_REG_PEAK_SETUP, data,
+			       sizeof(data)))
+		return false;
+
+	if (!mp29526_select_rail(cfg, rail))
+		return false;
+
+	if (!mp29526_i2c_read(cfg->port, cfg->target_addr, reg, data, sizeof(data)))
+		return false;
+
+	if (reg == MP29526_REG_READ_IOUT_PK)
+		*val = slinear11_to_float(le16(data));
+	else
+		*val = (float)(le16(data) & MP29526_READ_VOUT_PEAK_MASK) * lsb;
+
+	return true;
 }
 
 bool mp29526_get_total_ocp(sensor_cfg *cfg, uint8_t rail, uint16_t *total_ocp)

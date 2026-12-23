@@ -72,6 +72,16 @@ enum mp29526_rail {
 #define MP29526_VOUT_MODE_VID_5MV 0x21 /* VID table, 5 mV/LSB            */
 #define MP29526_VOUT_MODE_LINEAR_512 0x17 /* linear, 1/512 V = 1.953125mV */
 
+/* FW_CONFIG (0Ah, page 9) bits[28:27] */
+#define MP29526_FW_CONFIG_MODE_HP 0
+#define MP29526_FW_CONFIG_MODE_INTEL 1
+#define MP29526_FW_CONFIG_MODE_DELL 2
+
+/* Peak telemetry, cleared on read */
+#define MP29526_REG_READ_VOUT_MAX 0xD2 /* 2B, bits[14:0], LSB set by FW_CONFIG mode */
+#define MP29526_REG_READ_VOUT_MIN 0xD3 /* 2B, bits[14:0], LSB set by FW_CONFIG mode */
+#define MP29526_REG_READ_IOUT_PK 0xD4 /* 2B, linear11 */
+
 /* WRITE_PROTECT (10h) */
 #define MP29526_WP_DISABLE 0x00
 #define MP29526_WP_ALL_EXCEPT_WP 0x80
@@ -104,6 +114,9 @@ bool mp29526_get_vout_min(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt);
 bool mp29526_set_vout_max(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt);
 bool mp29526_set_vout_min(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt);
 bool mp29526_get_iout_oc_warn_limit(sensor_cfg *cfg, uint8_t rail, uint16_t *value);
+bool mp29526_get_fw_config_mode(sensor_cfg *cfg, uint8_t *mode);
+/* Peak telemetry: D2h/D3h return volts, D4h returns amps */
+bool mp29526_get_peak(sensor_cfg *cfg, uint8_t rail, uint8_t reg, float *val);
 bool mp29526_set_iout_oc_warn_limit(sensor_cfg *cfg, uint8_t rail, uint16_t value);
 bool mp29526_fwupdate(uint8_t bus, uint8_t addr, uint8_t *img_buff, uint32_t img_size);
 /*
