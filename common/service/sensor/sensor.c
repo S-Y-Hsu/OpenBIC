@@ -159,6 +159,7 @@ const char *const sensor_type_name[] = {
 	sensor_name_to_num(iris_smbus)
 	sensor_name_to_num(rsm3514e)
 	sensor_name_to_num(xdpe1e3g6a)
+	sensor_name_to_num(sq52206)
 };
 // clang-format on
 
@@ -316,6 +317,9 @@ SENSOR_DRIVE_INIT_DECLARE(hdc1080);
 #endif
 #ifdef ENABLE_INA238
 SENSOR_DRIVE_INIT_DECLARE(ina238);
+#endif
+#ifdef ENABLE_SQ52206
+SENSOR_DRIVE_INIT_DECLARE(sq52206);
 #endif
 #ifdef ENABLE_NCT214
 SENSOR_DRIVE_INIT_DECLARE(nct214);
@@ -847,6 +851,11 @@ sensor_drive_api sensor_drive_tbl[] = {
 	SENSOR_DRIVE_TYPE_INIT_MAP(xdpe1e3g6a),
 #else
 	SENSOR_DRIVE_TYPE_UNUSE(xdpe1e3g6a),
+#endif
+#ifdef ENABLE_SQ52206
+	SENSOR_DRIVE_TYPE_INIT_MAP(sq52206),
+#else
+	SENSOR_DRIVE_TYPE_UNUSE(sq52206),
 #endif
 };
 
