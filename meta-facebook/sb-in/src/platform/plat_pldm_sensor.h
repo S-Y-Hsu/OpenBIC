@@ -418,7 +418,6 @@ enum SENSOR_NUM_LIST {
 #define UPDATE_INTERVAL_1S 1
 #define UPDATE_INTERVAL_5S 5
 #define UPDATE_INTERVAL_60S 60
-#define U200051_IO_ADDR (0x72 >> 1)
 
 #define ONE_STEP_POWER_MAGIC_NUMBER 0x56
 
@@ -463,8 +462,5 @@ void change_ubc_sensor_cfg(uint8_t asic_board_id, uint8_t ubc_module, uint8_t bo
 uint8_t convert_vr_addr(uint8_t bus, uint8_t addr, uint8_t vr_change_mode);
 uint8_t convert_tmp_addr(uint8_t bus, uint8_t addr);
 uint32_t plat_get_pdr_size(uint8_t pdr_type);
-void init_U200051_IO();
-void set_ioe_init_flag(uint8_t flag);
-uint8_t get_ioe_init_flag();
 PDR_numeric_sensor *get_pdr_numeric_sensor_by_sensor_id(uint8_t sensor_id);
 #endif

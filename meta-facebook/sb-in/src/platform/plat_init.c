@@ -45,6 +45,8 @@ void pal_pre_init()
 	}
 	ioexp_init();
 	init_plat_config();
+	// needs the board type from init_plat_config()
+	osfp_p3v3_ioexp_init();
 	vr_mutex_init();
 	init_pwm_dev();
 }

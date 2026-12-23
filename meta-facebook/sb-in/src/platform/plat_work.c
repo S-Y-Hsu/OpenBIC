@@ -339,10 +339,19 @@ static int thermal_alert(struct plat_work *pw)
 	return plat_thermal_alert_scan();
 }
 
+// OSFP P3V3 EN follows presence (hot-plug), EVB only, see plat_ioexp.c
+static int osfp_p3v3_en(struct plat_work *pw)
+{
+	ARG_UNUSED(pw);
+
+	return osfp_p3v3_en_sync();
+}
+
 static struct plat_work plat_work_list[] = {
 	{ .name = "clk_buf_losb_sync", .fn = clk_buf_losb_sync, .interval_ms = 100, .max_fail = 10 },
 	{ .name = "heartbeat_led", .fn = heartbeat_led, .interval_ms = 250, .max_fail = 10 },
 	{ .name = "thermal_alert", .fn = thermal_alert, .interval_ms = 1000, .max_fail = 10 },
+	{ .name = "osfp_p3v3_en", .fn = osfp_p3v3_en, .interval_ms = 1000, .max_fail = 10 },
 };
 
 static void plat_work_handler(struct k_work *work)

@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
+#include <errno.h>
 #include <logging/log.h>
 #include "plat_util.h"
 #include "plat_ioexp.h"
 #include "plat_hook.h"
+#include "plat_class.h"
 
 LOG_MODULE_REGISTER(plat_ioexp);
 
@@ -71,6 +73,88 @@ bool pca6416a_init(uint8_t idx)
 		return false;
 
 	return true;
+}
+
+/* pca9554 */
+bool pca9554_read(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t *val)
+{
+	return plat_i2c_read(bus, addr, reg, val, 1);
+}
+
+bool pca9554_write(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t val)
+{
+	return plat_i2c_write(bus, addr, reg, &val, 1);
+}
+
+/* OSFP P3V3 hot-plug (EVB only), same as sb-el
+ * U200053 io0~5 PRE_OSFP_P1~P6 (presence) drive U200051 io0~5 FM_P3V3_P1~P6_EN:
+ *   PRE_OSFP high (absent)  -> EN 0
+ *   PRE_OSFP low  (present) -> EN 1
+ * The IO expanders are on standby power, so no DC on check.
+ */
+static bool osfp_p3v3_ioexp_ready = false;
+
+static uint8_t osfp_p3v3_en_from_presence(uint8_t en, uint8_t presence)
+{
+	return (en & ~OSFP_P3V3_PORT_MASK) | (~presence & OSFP_P3V3_PORT_MASK);
+}
+
+bool osfp_p3v3_ioexp_init(void)
+{
+	if (get_asic_board_id() != ASIC_BOARD_ID_EVB)
+		return true;
+
+	// U200053 first: U200051 output depends on its presence input
+	// write output first so pins switch to the right level when config changes
+	if (!pca9554_write(U200053_IO_BUS, U200053_IO_ADDR, PCA9554_OUTPUT_PORT,
+			   U200053_IO_OUTPUT_DEFAULT) ||
+	    !pca9554_write(U200053_IO_BUS, U200053_IO_ADDR, PCA9554_CONFIG, U200053_IO_CONFIG)) {
+		LOG_ERR("U200053 init fail");
+		return false;
+	}
+
+	uint8_t presence = 0;
+	if (!pca9554_read(U200053_IO_BUS, U200053_IO_ADDR, PCA9554_INPUT_PORT, &presence)) {
+		LOG_ERR("Failed to read U200053 presence");
+		return false;
+	}
+
+	uint8_t en = osfp_p3v3_en_from_presence(U200051_IO_OUTPUT_DEFAULT, presence);
+	if (!pca9554_write(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_OUTPUT_PORT, en) ||
+	    !pca9554_write(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_CONFIG, U200051_IO_CONFIG)) {
+		LOG_ERR("U200051 init fail");
+		return false;
+	}
+
+	LOG_INF("OSFP P3V3 ioexp init: U200053 presence 0x%02x, U200051 EN 0x%02x", presence, en);
+	osfp_p3v3_ioexp_ready = true;
+	return true;
+}
+
+int osfp_p3v3_en_sync(void)
+{
+	if (get_asic_board_id() != ASIC_BOARD_ID_EVB)
+		return 0;
+
+	// init failed at boot: retry it, it also syncs EN
+	if (!osfp_p3v3_ioexp_ready)
+		return osfp_p3v3_ioexp_init() ? 0 : -EIO;
+
+	uint8_t presence = 0;
+	uint8_t en = 0;
+	if (!pca9554_read(U200053_IO_BUS, U200053_IO_ADDR, PCA9554_INPUT_PORT, &presence) ||
+	    !pca9554_read(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_OUTPUT_PORT, &en))
+		return -EIO;
+
+	uint8_t new_en = osfp_p3v3_en_from_presence(en, presence);
+	if (new_en == en)
+		return 0;
+
+	if (!pca9554_write(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_OUTPUT_PORT, new_en))
+		return -EIO;
+
+	LOG_INF("OSFP P3V3 EN 0x%02x -> 0x%02x (U200053 presence 0x%02x)", en, new_en, presence);
+	return 0;
 }
 
 /* other */

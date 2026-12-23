@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <sys/util.h>
 #include "plat_i2c.h"
 
 /* pca6416a */
@@ -52,10 +53,38 @@ enum PCA6416A_IDX {
 	PCA6416A_MAX,
 };
 
+/* pca9554 (EVB only) */
+enum PCA9554_REG {
+	PCA9554_INPUT_PORT = 0,
+	PCA9554_OUTPUT_PORT = 1,
+	PCA9554_POLARITY_INVERSION = 2,
+	PCA9554_CONFIG = 3,
+};
+
+#define U200051_IO_BUS I2C_BUS1
+#define U200051_IO_ADDR 0x39 // 7-bit
+#define U200053_IO_BUS I2C_BUS1
+#define U200053_IO_ADDR 0x3B // 7-bit
+
+// U200051 io0~5 = FM_P3V3_P1~P6_EN (output), io6 input, io7 output default 1
+#define U200051_IO_OUTPUT_DEFAULT 0x80
+#define U200051_IO_CONFIG 0x40
+// U200053 io0~5 = PRE_OSFP_P1~P6 (input), io6 output default 1, io7 input
+#define U200053_IO_OUTPUT_DEFAULT 0x40
+#define U200053_IO_CONFIG 0xBF
+
+#define OSFP_P3V3_PORT_MASK GENMASK(5, 0) // io0~5 of U200051 / U200053
+
 /* pca6416a */
 bool pca6416a_i2c_read(uint8_t idx, uint8_t offset, uint8_t *data, uint8_t len);
 bool pca6416a_i2c_write(uint8_t idx, uint8_t offset, uint8_t *data, uint8_t len);
 bool pca6416a_init(uint8_t idx);
+/* pca9554 */
+bool pca9554_read(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t *val);
+bool pca9554_write(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t val);
+/* OSFP P3V3 hot-plug (EVB only) */
+bool osfp_p3v3_ioexp_init(void);
+int osfp_p3v3_en_sync(void);
 /* other */
 void ioexp_init(void);
 

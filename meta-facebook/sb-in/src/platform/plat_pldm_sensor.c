@@ -47,7 +47,6 @@ static struct pldm_sensor_thread pal_pldm_sensor_thread[MAX_SENSOR_THREAD_ID] = 
 
 extern vr_pre_proc_arg vr_pre_read_args[];
 extern mpc12109_init_arg mpc12109_init_args[];
-uint8_t ioe_init_flag = 0;
 
 /* P3V3_OSFP (PU200000) only exists on EVB. Its sensors are the last entries of
  * plat_pldm_sensor_vr_table and plat_pdr_sensor_aux_names_table, so other boards drop them by count.
@@ -14125,57 +14124,4 @@ void plat_pldm_sensor_change_poll_interval(int thread_id, uint32_t *poll_interva
 	}
 
 	return;
-}
-
-void set_ioe_value(uint8_t ioe_addr, uint8_t ioe_reg, uint8_t value)
-{
-	uint8_t retry = 5;
-	I2C_MSG msg = { 0 };
-	int ret = 0;
-	msg.bus = I2C_BUS1;
-	msg.target_addr = ioe_addr;
-	msg.tx_len = 2;
-	msg.data[0] = ioe_reg;
-	msg.data[1] = value;
-
-	ret = i2c_master_write(&msg, retry);
-
-	if (ret != 0) {
-		LOG_ERR("Failed to write IOE(0x%02X). The register is 0x%02X.", ioe_addr, ioe_reg);
-		k_msleep(3000);
-	}
-}
-int get_ioe_value(uint8_t ioe_addr, uint8_t ioe_reg, uint8_t *value)
-{
-	int ret = 0;
-	uint8_t retry = 5;
-	I2C_MSG msg = { 0 };
-
-	msg.bus = I2C_BUS1;
-	msg.target_addr = ioe_addr;
-	msg.tx_len = 1;
-	msg.rx_len = 1;
-	msg.data[0] = ioe_reg;
-
-	ret = i2c_master_read(&msg, retry);
-
-	if (ret != 0) {
-		LOG_ERR("Failed to read IOE(0x%02X). The register is 0x%02X.", ioe_addr, ioe_reg);
-		k_msleep(3000);
-		return -1;
-	}
-
-	*value = msg.data[0];
-
-	return 0;
-}
-
-uint8_t get_ioe_init_flag()
-{
-	return ioe_init_flag;
-}
-
-void set_ioe_init_flag(uint8_t flag)
-{
-	ioe_init_flag = flag;
 }
