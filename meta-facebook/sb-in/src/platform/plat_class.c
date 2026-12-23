@@ -235,6 +235,8 @@ void init_plat_config()
 
 	// cpld fru offset 0: slot
 	plat_cpld_eerprom_read(&mmc_slot, MMC_SLOT_USER_SETTING_OFFSET, 1);
+	// PDB1 power monitor address depends on MMC slot
+	change_pdb1_sensor_cfg(asic_board_id);
 	// mmc slot 1-4 * 0x0A
 	uint8_t init_plat_eid = ((get_mmc_slot() + 1) * MCTP_DEFAULT_ENDPOINT);
 	plat_set_eid(init_plat_eid);

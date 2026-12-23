@@ -206,6 +206,13 @@
 // PU200000 EVB only
 #define P3V3_OSFP_ADDR (0xFA >> 1)
 
+// PDB1 INA238/SQ52206 addr, depends on MMC slot
+#define PDB1_ADDR_EVB (0x8A >> 1)
+#define PDB1_ADDR_0 (0x8A >> 1)
+#define PDB1_ADDR_1 (0x88 >> 1)
+#define PDB1_ADDR_2 (0x82 >> 1)
+#define PDB1_ADDR_3 (0x80 >> 1)
+
 // sensor number
 enum SENSOR_NUM_LIST {
 	// tmp
@@ -401,7 +408,7 @@ enum SENSOR_NUM_LIST {
 	SENSOR_NUM_UBC2_P12V_CURR_A,
 	SENSOR_NUM_UBC2_P12V_PWR_W,
 	SENSOR_NUM_UBC2_P52V_INPUT_VOLT_V,
-	// PDB1 (sensor number reserved only, no PDR yet)
+	// PDB1
 	SENSOR_NUM_PDB1_VOLT_VBUS_A,
 	SENSOR_NUM_PDB1_CURR_A,
 	SENSOR_NUM_PDB1_PWR_W,
@@ -443,15 +450,18 @@ void set_plat_sensor_polling_enable_flag(bool value);
 void set_plat_sensor_ubc_polling_enable_flag(bool value);
 void set_plat_sensor_temp_polling_enable_flag(bool value);
 void set_plat_sensor_vr_polling_enable_flag(bool value);
+void set_plat_sensor_pdb1_polling_enable_flag(bool value);
 void set_plat_sensor_one_step_enable_flag(uint8_t value);
 bool get_plat_sensor_polling_enable_flag();
 bool get_plat_sensor_ubc_polling_enable_flag();
 bool get_plat_sensor_temp_polling_enable_flag();
 bool get_plat_sensor_vr_polling_enable_flag();
+bool get_plat_sensor_pdb1_polling_enable_flag();
 uint8_t get_plat_sensor_one_step_enable_flag();
 bool is_ubc_access(uint8_t sensor_num);
 bool is_temp_access(uint8_t cfg_idx);
 bool is_vr_access(uint8_t sensor_num);
+bool is_pdb1_access(uint8_t sensor_num);
 size_t char16_strlen(const char16_t *str);
 char16_t *char16_strcpy(char16_t *dest, const char16_t *src);
 char16_t *char16_strcat_char(char16_t *dest, char16_t ch);
@@ -460,6 +470,7 @@ bool get_raw_data_from_sensor_id(uint8_t sensor_id, uint8_t offset, uint8_t *val
 void change_tmp_sensor_cfg(uint8_t asic_board_id, uint8_t tmp_module, uint8_t board_rev_id);
 void change_vr_sensor_cfg(uint8_t asic_board_id, uint8_t vr_module, uint8_t board_rev_id);
 void change_ubc_sensor_cfg(uint8_t asic_board_id, uint8_t ubc_module, uint8_t board_rev_id);
+void change_pdb1_sensor_cfg(uint8_t asic_board_id);
 uint8_t convert_vr_addr(uint8_t bus, uint8_t addr, uint8_t vr_change_mode);
 uint8_t convert_tmp_addr(uint8_t bus, uint8_t addr);
 uint32_t plat_get_pdr_size(uint8_t pdr_type);

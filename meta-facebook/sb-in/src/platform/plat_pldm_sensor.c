@@ -24,6 +24,9 @@
 #include "plat_util.h"
 #include "plat_class.h"
 #include "emc1413.h"
+#include "ina238.h"
+#include "sq52206.h"
+#include "plat_gpio.h"
 
 LOG_MODULE_REGISTER(plat_pldm_sensor);
 
@@ -31,6 +34,7 @@ static bool plat_sensor_polling_enable_flag = true;
 static bool plat_sensor_ubc_polling_enable_flag = false;
 static bool plat_sensor_temp_polling_enable_flag = true;
 static bool plat_sensor_vr_polling_enable_flag = true;
+static bool plat_sensor_pdb1_polling_enable_flag = true;
 static uint8_t plat_sensor_one_step_power_enable_flag = 0;
 
 /* Thread related */
@@ -49,6 +53,28 @@ extern vr_pre_proc_arg vr_pre_read_args[];
 extern mpc12109_init_arg mpc12109_init_args[];
 uint8_t ioe_init_flag = 0;
 
+static ina238_init_arg ina238_pwr_w_init_args = {
+	.is_init = false,
+	.r_shunt = 0.0005,
+	.adc_range = 1,
+	.alert_latch = 0,
+	/* MODE=Bh (continuous shunt + bus), VBUSCT=VSHCT=540us, VTCT=1052us, AVG=4
+	 * -> update every (540 + 540) x 4 = 4.32ms */
+	.adc_config = 0xB929,
+	.i_max = 70.0,
+};
+
+static sq52206_init_arg sq52206_pwr_w_init_args = {
+	.is_init = false,
+	.r_shunt = 0.0005,
+	.adc_range = SQ52206_ADC_RANGE_PN_40,
+	.alert_latch = 0,
+	/* MODE=Bh (continuous shunt + bus), VBUSCT=VSHCT=566us, VTCT=2090us, AVG=4
+	 * -> update every (566 + 566) x 4 = 4.53ms */
+	.adc_config = 0xB6E9,
+	.i_max = 70.0,
+};
+
 /* P3V3_OSFP (PU200000) only exists on EVB. Its sensors are the last entries of
  * plat_pldm_sensor_vr_table and plat_pdr_sensor_aux_names_table, so other boards drop them by count.
  */
@@ -58,6 +84,11 @@ static bool is_p3v3_osfp_sensor(uint8_t sensor_num)
 {
 	return (sensor_num >= SENSOR_NUM_P3V3_OSFP_TEMP_C &&
 		sensor_num <= SENSOR_NUM_P3V3_OSFP_INPUT_VOLT_V);
+}
+
+static bool is_pdb1_sensor(uint8_t sensor_num)
+{
+	return (sensor_num >= SENSOR_NUM_PDB1_VOLT_VBUS_A && sensor_num <= SENSOR_NUM_PDB1_PWR_W);
 }
 
 static int p3v3_osfp_skip_count(void)
@@ -84,6 +115,7 @@ static bool is_quick_vr_sensor(uint8_t sensor_num)
 	case SENSOR_NUM_ASIC_P0V75_ZORA11_VDDL_PWR_W:
 	case SENSOR_NUM_ASIC_P0V75_ZORA11_VDDH_VOLT_V:
 	case SENSOR_NUM_ASIC_P0V75_ZORA11_VDDH_PWR_W:
+	case SENSOR_NUM_PDB1_PWR_W:
 		return true;
 	}
 	return false;
@@ -104,9 +136,10 @@ uint8_t check_sensor_type(uint8_t sensor_num)
 	if (sensor_num <= SENSOR_NUM_UBC2_P52V_INPUT_VOLT_V)
 		return UBC_SENSOR_THREAD_ID;
 
-	/* PDB1 sensor numbers are reserved only, no PDR yet */
+	/* PDB1 power is polled in quick VR thread, others in VR thread */
 	if (sensor_num <= SENSOR_NUM_PDB1_PWR_W)
-		return MAX_SENSOR_THREAD_ID;
+		return is_quick_vr_sensor(sensor_num) ? QUICK_VR_SENSOR_THREAD_ID :
+							VR_SENSOR_THREAD_ID;
 
 	/* P3V3_OSFP (EVB only) is polled at the end of VR thread */
 	if (sensor_num <= SENSOR_NUM_P3V3_OSFP_INPUT_VOLT_V)
@@ -299,6 +332,9 @@ void change_vr_sensor_cfg(uint8_t asic_board_id, uint8_t vr_module, uint8_t boar
 			// P3V3_OSFP is always MPS, not follow VR module
 			if (is_p3v3_osfp_sensor(table[j].pldm_sensor_cfg.num))
 				continue;
+			// PDB1 power monitor is not a VR, handled by change_pdb1_sensor_cfg
+			if (is_pdb1_sensor(table[j].pldm_sensor_cfg.num))
+				continue;
 
 			// waiting for sensor driver to be ready
 			table[j].pldm_sensor_cfg.type = sensor_dev_xdpe1e3g6a;
@@ -339,6 +375,97 @@ void change_ubc_sensor_cfg(uint8_t asic_board_id, uint8_t ubc_module, uint8_t bo
 
 	for (uint8_t i = 0; i < count; i++) {
 		table[i].pldm_sensor_cfg.type = ubc_sensor_type;
+	}
+}
+
+/* PDB1 cfg changing function */
+#define SENSOR_CFG_UNKNOW 0xFF
+
+static uint8_t get_pdb1_addr(uint8_t asic_board_id)
+{
+	if (asic_board_id == ASIC_BOARD_ID_EVB)
+		return PDB1_ADDR_EVB;
+
+	switch (get_mmc_slot()) {
+	case 0:
+		return PDB1_ADDR_0;
+	case 1:
+		return PDB1_ADDR_1;
+	case 2:
+		return PDB1_ADDR_2;
+	case 3:
+		return PDB1_ADDR_3;
+	default:
+		LOG_WRN("Invalid MMC slot, keep PDB1 default address");
+		return PDB1_ADDR_0;
+	}
+}
+
+/*
+ * SQ52206 is register compatible with INA238 for the offsets both parts
+ * implement, but doesn't have a MANUFACTURER_ID/DEVICE_ID register. Probe
+ * INA238's DEVICE_ID (0x3F) at the PDB1 address and check DIEID (bits
+ * 15:4, reset = 0x238): if it reads back correctly it's INA238, otherwise
+ * (NACK or a mismatched value) assume it's SQ52206.
+ */
+static uint8_t get_pdb1_sensor_type(uint8_t bus, uint8_t addr)
+{
+	I2C_MSG msg = {
+		.bus = bus,
+		.target_addr = addr,
+		.tx_len = 1,
+		.rx_len = 2,
+	};
+	msg.data[0] = INA238_DEVICE_ID_OFFSET;
+
+	if (i2c_master_read_without_error_log(&msg, 0) == 0) {
+		uint16_t device_id = (msg.data[0] << 8) | msg.data[1];
+		if ((device_id >> 4) == INA238_DEVICE_ID_DIEID)
+			return sensor_dev_ina238;
+	}
+
+	LOG_WRN("PDB1 power monitor at bus %d addr 0x%x is not INA238, assume SQ52206", bus, addr);
+	return sensor_dev_sq52206;
+}
+
+/* Must be called after MMC slot is known, PDB1 address depends on it */
+void change_pdb1_sensor_cfg(uint8_t asic_board_id)
+{
+	uint8_t pdb1_addr = get_pdb1_addr(asic_board_id);
+	uint8_t pdb1_sensor_type = SENSOR_CFG_UNKNOW;
+
+	for (uint8_t i = VR_SENSOR_THREAD_ID; i <= QUICK_VR_SENSOR_THREAD_ID; i++) {
+		pldm_sensor_info *table = plat_pldm_sensor_load(i);
+		if (table == NULL)
+			return;
+
+		int count = plat_pldm_sensor_get_sensor_count(i);
+		if (count < 0)
+			return;
+
+		for (uint8_t j = 0; j < count; j++) {
+			uint8_t num = table[j].pldm_sensor_cfg.num;
+			if (!is_pdb1_sensor(num))
+				continue;
+
+			uint8_t old_addr = table[j].pldm_sensor_cfg.target_addr;
+			table[j].pldm_sensor_cfg.target_addr = pdb1_addr;
+
+			if (pdb1_sensor_type == SENSOR_CFG_UNKNOW)
+				pdb1_sensor_type = get_pdb1_sensor_type(
+					table[j].pldm_sensor_cfg.port, pdb1_addr);
+
+			if (pdb1_sensor_type == sensor_dev_sq52206) {
+				table[j].pldm_sensor_cfg.type = sensor_dev_sq52206;
+				table[j].pldm_sensor_cfg.init_args = &sq52206_pwr_w_init_args;
+			} else {
+				table[j].pldm_sensor_cfg.type = sensor_dev_ina238;
+				table[j].pldm_sensor_cfg.init_args = &ina238_pwr_w_init_args;
+			}
+
+			LOG_DBG("change PDB1 power monitor sensor 0x%x addr 0x%x -> 0x%x, type -> 0x%x",
+				num, old_addr, pdb1_addr, pdb1_sensor_type);
+		}
 	}
 }
 
@@ -9172,6 +9299,146 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 	},
 	{
 		{
+			// SENSOR_NUM_PDB1_VOLT_VBUS_A
+			/*** PDR common header***/
+			{
+				0x00000000, //uint32_t record_handle
+				0x01, //uint8_t PDR_header_version
+				PLDM_NUMERIC_SENSOR_PDR, //uint8_t PDR_type
+				0x0000, //uint16_t record_change_number
+				0x0000, //uint16_t data_length
+			},
+
+			/***numeric sensor format***/
+			0x0000, //uint16_t PLDM_terminus_handle;
+			SENSOR_NUM_PDB1_VOLT_VBUS_A, //uint16_t sensor_id;
+			0x0000, //uint16_t entity_type; //Need to check
+			SENSOR_NUM_PDB1_VOLT_VBUS_A, //uint16_t entity_instance_number;
+			0x0000, //uint16_t container_id;
+			0x00, //uint8_t sensor_init; //Need to check
+			0x01, //uint8_t sensor_auxiliary_names_pdr;
+			0x05, //uint8_t base_unit;  //unit
+			PLAT_SENSOR_UNIT_MODIFIER, //int8_t unit_modifier; //Need to check
+			0x00, //uint8_t rate_unit;
+			0x00, //uint8_t base_oem_unit_handle;
+			0x00, //uint8_t aux_unit;
+			0x00, //int8_t aux_unit_modifier;
+			0x00, //uint8_t auxrate_unit;
+			0x00, //uint8_t rel;
+			0x00, //uint8_t aux_oem_unit_handle;
+			0x00, //uint8_t is_linear;
+			0x5, //uint8_t sensor_data_size;
+			1, //real32_t resolution;
+			0, //real32_t offset;
+			0x0000, //uint16_t accuracy;
+			0x00, //uint8_t plus_tolerance;
+			0x00, //uint8_t minus_tolerance;
+			0x00000000, //uint32_t hysteresis;
+			UP_THRESHOLD_CRIT | LOW_THRESHOLD_CRIT, //uint8_t supported_thresholds;
+			0x00, //uint8_t threshold_and_hysteresis_volatility;
+			0, //real32_t state_transition_interval;
+			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			0x00000000, //uint32_t max_readable; //Need to check
+			0x00000000, //uint32_t min_readable;
+			0x05, //uint8_t range_field_format;
+			0x00, //uint8_t range_field_support; //Need to check
+			0x00000000, //uint32_t nominal_value;
+			0x00000000, //uint32_t normal_max;
+			0x00000000, //uint32_t normal_min;
+			0, //uint32_t warning_high;
+			0, //uint32_t warning_low;
+			624000, //uint32_t critical_high;
+			0, //uint32_t critical_low;
+			0, //uint32_t fatal_high;
+			0, //uint32_t fatal_low;
+		},
+		.update_time = 0,
+		{
+			.num = SENSOR_NUM_PDB1_VOLT_VBUS_A,
+			.type = sensor_dev_ina238,
+			.port = I2C_BUS10,
+			.target_addr = PDB1_ADDR_0,
+			.offset = INA238_VBUS_OFFSET,
+			.access_checker = is_pdb1_access,
+			.sample_count = SAMPLE_COUNT_DEFAULT,
+			.cache = 0,
+			.cache_status = PLDM_SENSOR_INITIALIZING,
+			.init_args = &ina238_pwr_w_init_args,
+			.post_sensor_read_hook = post_common_sensor_read,
+		},
+	},
+	{
+		{
+			// SENSOR_NUM_PDB1_CURR_A
+			/*** PDR common header***/
+			{
+				0x00000000, //uint32_t record_handle
+				0x01, //uint8_t PDR_header_version
+				PLDM_NUMERIC_SENSOR_PDR, //uint8_t PDR_type
+				0x0000, //uint16_t record_change_number
+				0x0000, //uint16_t data_length
+			},
+
+			/***numeric sensor format***/
+			0x0000, //uint16_t PLDM_terminus_handle;
+			SENSOR_NUM_PDB1_CURR_A, //uint16_t sensor_id;
+			0x0000, //uint16_t entity_type; //Need to check
+			SENSOR_NUM_PDB1_CURR_A, //uint16_t entity_instance_number;
+			0x0000, //uint16_t container_id;
+			0x00, //uint8_t sensor_init; //Need to check
+			0x01, //uint8_t sensor_auxiliary_names_pdr;
+			0x06, //uint8_t base_unit;  //unit
+			PLAT_SENSOR_UNIT_MODIFIER, //int8_t unit_modifier; //Need to check
+			0x00, //uint8_t rate_unit;
+			0x00, //uint8_t base_oem_unit_handle;
+			0x00, //uint8_t aux_unit;
+			0x00, //int8_t aux_unit_modifier;
+			0x00, //uint8_t auxrate_unit;
+			0x00, //uint8_t rel;
+			0x00, //uint8_t aux_oem_unit_handle;
+			0x00, //uint8_t is_linear;
+			0x5, //uint8_t sensor_data_size;
+			1, //real32_t resolution;
+			0, //real32_t offset;
+			0x0000, //uint16_t accuracy;
+			0x00, //uint8_t plus_tolerance;
+			0x00, //uint8_t minus_tolerance;
+			0x00000000, //uint32_t hysteresis;
+			UP_THRESHOLD_CRIT | LOW_THRESHOLD_CRIT, //uint8_t supported_thresholds;
+			0x00, //uint8_t threshold_and_hysteresis_volatility;
+			0, //real32_t state_transition_interval;
+			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			0x00000000, //uint32_t max_readable; //Need to check
+			0x00000000, //uint32_t min_readable;
+			0x05, //uint8_t range_field_format;
+			0x00, //uint8_t range_field_support; //Need to check
+			0x00000000, //uint32_t nominal_value;
+			0x00000000, //uint32_t normal_max;
+			0x00000000, //uint32_t normal_min;
+			0, //uint32_t warning_high;
+			0, //uint32_t warning_low;
+			546000, //uint32_t critical_high;
+			0, //uint32_t critical_low;
+			0, //uint32_t fatal_high;
+			0, //uint32_t fatal_low;
+		},
+		.update_time = 0,
+		{
+			.num = SENSOR_NUM_PDB1_CURR_A,
+			.type = sensor_dev_ina238,
+			.port = I2C_BUS10,
+			.target_addr = PDB1_ADDR_0,
+			.offset = INA238_CUR_OFFSET,
+			.access_checker = is_pdb1_access,
+			.sample_count = SAMPLE_COUNT_DEFAULT,
+			.cache = 0,
+			.cache_status = PLDM_SENSOR_INITIALIZING,
+			.init_args = &ina238_pwr_w_init_args,
+			.post_sensor_read_hook = post_pdb1_calibrated_read,
+		},
+	},
+	{
+		{
 			// P3V3_OSFP_TEMP_C
 			/*** PDR common header***/
 			{
@@ -10686,6 +10953,76 @@ pldm_sensor_info plat_pldm_sensor_quick_vr_table[] = {
 			.pre_sensor_read_args = &vr_pre_read_args[VR_INDEX_E_7 * VR_PAGE_NUM + 1],
 			.post_sensor_read_hook = post_vr_read,
 			.post_sensor_read_args = &vr_pre_read_args[VR_INDEX_E_7 * VR_PAGE_NUM + 1],
+		},
+	},
+	{
+		{
+			// SENSOR_NUM_PDB1_PWR_W
+			/*** PDR common header***/
+			{
+				0x00000000, //uint32_t record_handle
+				0x01, //uint8_t PDR_header_version
+				PLDM_NUMERIC_SENSOR_PDR, //uint8_t PDR_type
+				0x0000, //uint16_t record_change_number
+				0x0000, //uint16_t data_length
+			},
+
+			/***numeric sensor format***/
+			0x0000, //uint16_t PLDM_terminus_handle;
+			SENSOR_NUM_PDB1_PWR_W, //uint16_t sensor_id;
+			0x0000, //uint16_t entity_type; //Need to check
+			SENSOR_NUM_PDB1_PWR_W, //uint16_t entity_instance_number;
+			0x0000, //uint16_t container_id;
+			0x00, //uint8_t sensor_init; //Need to check
+			0x01, //uint8_t sensor_auxiliary_names_pdr;
+			0x07, //uint8_t base_unit;  //unit
+			PLAT_SENSOR_UNIT_MODIFIER, //int8_t unit_modifier; //Need to check
+			0x00, //uint8_t rate_unit;
+			0x00, //uint8_t base_oem_unit_handle;
+			0x00, //uint8_t aux_unit;
+			0x00, //int8_t aux_unit_modifier;
+			0x00, //uint8_t auxrate_unit;
+			0x00, //uint8_t rel;
+			0x00, //uint8_t aux_oem_unit_handle;
+			0x00, //uint8_t is_linear;
+			0x5, //uint8_t sensor_data_size;
+			1, //real32_t resolution;
+			0, //real32_t offset;
+			0x0000, //uint16_t accuracy;
+			0x00, //uint8_t plus_tolerance;
+			0x00, //uint8_t minus_tolerance;
+			0x00000000, //uint32_t hysteresis;
+			UP_THRESHOLD_CRIT | LOW_THRESHOLD_CRIT, //uint8_t supported_thresholds;
+			0x00, //uint8_t threshold_and_hysteresis_volatility;
+			0, //real32_t state_transition_interval;
+			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			0x00000000, //uint32_t max_readable; //Need to check
+			0x00000000, //uint32_t min_readable;
+			0x05, //uint8_t range_field_format;
+			0x00, //uint8_t range_field_support; //Need to check
+			0x00000000, //uint32_t nominal_value;
+			0x00000000, //uint32_t normal_max;
+			0x00000000, //uint32_t normal_min;
+			0, //uint32_t warning_high;
+			0, //uint32_t warning_low;
+			34070000, //uint32_t critical_high;
+			0, //uint32_t critical_low;
+			0, //uint32_t fatal_high;
+			0, //uint32_t fatal_low;
+		},
+		.update_time = 0,
+		{
+			.num = SENSOR_NUM_PDB1_PWR_W,
+			.type = sensor_dev_ina238,
+			.port = I2C_BUS10,
+			.target_addr = PDB1_ADDR_0,
+			.offset = INA238_PWR_OFFSET,
+			.access_checker = is_pdb1_access,
+			.sample_count = SAMPLE_COUNT_DEFAULT,
+			.cache = 0,
+			.cache_status = PLDM_SENSOR_INITIALIZING,
+			.init_args = &ina238_pwr_w_init_args,
+			.post_sensor_read_hook = post_pdb1_calibrated_read,
 		},
 	},
 };
@@ -13628,6 +13965,51 @@ PDR_sensor_auxiliary_names plat_pdr_sensor_aux_names_table[] = {
 			.data_length = 0x0000,
 		},
 		.terminus_handle = 0x0000,
+		.sensor_id = SENSOR_NUM_PDB1_VOLT_VBUS_A,
+		.sensor_count = 0x1,
+		.nameStringCount = 0x1,
+		.nameLanguageTag = "en",
+		.sensorName = u"PDB1_VOLT_VBUS_A",
+	},
+	{
+		{
+			.record_handle = 0x00000000,
+			.PDR_header_version = 0x01,
+			.PDR_type = PLDM_SENSOR_AUXILIARY_NAMES_PDR,
+			.record_change_number = 0x0000,
+			.data_length = 0x0000,
+		},
+		.terminus_handle = 0x0000,
+		.sensor_id = SENSOR_NUM_PDB1_CURR_A,
+		.sensor_count = 0x1,
+		.nameStringCount = 0x1,
+		.nameLanguageTag = "en",
+		.sensorName = u"PDB1_CURR_A",
+	},
+	{
+		{
+			.record_handle = 0x00000000,
+			.PDR_header_version = 0x01,
+			.PDR_type = PLDM_SENSOR_AUXILIARY_NAMES_PDR,
+			.record_change_number = 0x0000,
+			.data_length = 0x0000,
+		},
+		.terminus_handle = 0x0000,
+		.sensor_id = SENSOR_NUM_PDB1_PWR_W,
+		.sensor_count = 0x1,
+		.nameStringCount = 0x1,
+		.nameLanguageTag = "en",
+		.sensorName = u"PDB1_PWR_W",
+	},
+	{
+		{
+			.record_handle = 0x00000000,
+			.PDR_header_version = 0x01,
+			.PDR_type = PLDM_SENSOR_AUXILIARY_NAMES_PDR,
+			.record_change_number = 0x0000,
+			.data_length = 0x0000,
+		},
+		.terminus_handle = 0x0000,
 		.sensor_id = SENSOR_NUM_P3V3_OSFP_TEMP_C,
 		.sensor_count = 0x1,
 		.nameStringCount = 0x1,
@@ -14011,6 +14393,11 @@ void set_plat_sensor_vr_polling_enable_flag(bool value)
 	plat_sensor_vr_polling_enable_flag = value;
 }
 
+void set_plat_sensor_pdb1_polling_enable_flag(bool value)
+{
+	plat_sensor_pdb1_polling_enable_flag = value;
+}
+
 void set_plat_sensor_one_step_enable_flag(uint8_t value)
 {
 	plat_sensor_one_step_power_enable_flag = value;
@@ -14034,6 +14421,11 @@ bool get_plat_sensor_temp_polling_enable_flag()
 bool get_plat_sensor_vr_polling_enable_flag()
 {
 	return plat_sensor_vr_polling_enable_flag;
+}
+
+bool get_plat_sensor_pdb1_polling_enable_flag()
+{
+	return plat_sensor_pdb1_polling_enable_flag;
 }
 
 /* PLDM OEM 0x04: BMC enables(1)/disables(0) MMC sensor polling, overrides the weak common one */
@@ -14111,6 +14503,47 @@ bool is_vr_access(uint8_t sensor_num)
 		return (is_dc_access(sensor_num) && get_plat_sensor_vr_polling_enable_flag() &&
 			get_plat_sensor_polling_enable_flag());
 	}
+}
+
+bool is_pdb1_access(uint8_t sensor_num)
+{
+	bool polling_access = false;
+
+	if (get_plat_sensor_one_step_enable_flag() == ONE_STEP_POWER_MAGIC_NUMBER) {
+		polling_access = (get_plat_sensor_pdb1_polling_enable_flag() &&
+				  get_plat_sensor_polling_enable_flag());
+	} else {
+		polling_access =
+			(is_dc_access(sensor_num) && get_plat_sensor_pdb1_polling_enable_flag() &&
+			 get_plat_sensor_polling_enable_flag());
+	}
+
+	if (!polling_access)
+		return false;
+
+	/* PRSNT_PDB_SENSOR_N_R is low active */
+	if (gpio_get(PRSNT_PDB_SENSOR_N_R) != GPIO_LOW)
+		return false;
+
+	const sensor_cfg *cfg = get_sensor_cfg_by_sensor_id(sensor_num);
+	if (cfg == NULL || cfg->target_addr == 0)
+		return false;
+
+	/* Check I2C address using the no-log read before allowing polling.
+	 * Use CONFIG (0x00) rather than INA238's DEVICE_ID (0x3F): SQ52206
+	 * doesn't implement DEVICE_ID, but both chips implement CONFIG. */
+	I2C_MSG msg = {
+		.bus = cfg->port,
+		.target_addr = cfg->target_addr,
+		.rx_len = 2,
+		.tx_len = 1,
+	};
+	msg.data[0] = INA238_CFG_OFFSET;
+
+	if (i2c_master_read_without_error_log(&msg, 0) != 0)
+		return false;
+
+	return true;
 }
 
 void plat_pldm_sensor_change_poll_interval(int thread_id, uint32_t *poll_interval_ms)

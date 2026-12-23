@@ -190,6 +190,7 @@ bool plat_get_vr_status(uint8_t rail, uint8_t vr_status_rail, uint16_t *vr_statu
 bool plat_clear_vr_status(uint8_t rail);
 bool plat_set_vr_reg(uint8_t rail, uint8_t reg, uint8_t *data, uint8_t len);
 bool post_common_sensor_read(sensor_cfg *cfg, void *args, int *const reading);
+bool post_pdb1_calibrated_read(sensor_cfg *cfg, void *args, int *const reading);
 bool post_tmp_read(sensor_cfg *cfg, void *args, int *const reading);
 
 extern mp2971_init_arg mp2971_init_args[];

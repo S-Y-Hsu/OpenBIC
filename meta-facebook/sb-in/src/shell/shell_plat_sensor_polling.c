@@ -33,9 +33,10 @@ void cmd_set_plat_sensor_polling_all(const struct shell *shell, size_t argc, cha
 
 	set_plat_sensor_polling_enable_flag(value);
 	shell_print(shell, "set_sensor_polling all -> %d ,success!", value);
-	shell_print(shell, "Flag: all -> %d , ubc-> %d , vr-> %d , temp-> %d",
+	shell_print(shell, "Flag: all -> %d , ubc -> %d, pdb1 -> %d, vr -> %d, temp -> %d",
 		    get_plat_sensor_polling_enable_flag(),
 		    get_plat_sensor_ubc_polling_enable_flag(),
+		    get_plat_sensor_pdb1_polling_enable_flag(),
 		    get_plat_sensor_vr_polling_enable_flag(),
 		    get_plat_sensor_temp_polling_enable_flag());
 	return;
@@ -55,9 +56,33 @@ void cmd_set_plat_sensor_polling_ubc(const struct shell *shell, size_t argc, cha
 
 	set_plat_sensor_ubc_polling_enable_flag(value);
 	shell_print(shell, "set_sensor_polling ubc -> %d ,success!", value);
-	shell_print(shell, "Flag: all -> %d , ubc -> %d, vr -> %d, temp -> %d",
+	shell_print(shell, "Flag: all -> %d , ubc -> %d, pdb1 -> %d, vr -> %d, temp -> %d",
 		    get_plat_sensor_polling_enable_flag(),
 		    get_plat_sensor_ubc_polling_enable_flag(),
+		    get_plat_sensor_pdb1_polling_enable_flag(),
+		    get_plat_sensor_vr_polling_enable_flag(),
+		    get_plat_sensor_temp_polling_enable_flag());
+	return;
+}
+
+void cmd_set_plat_sensor_polling_pdb1(const struct shell *shell, size_t argc, char **argv)
+{
+	if (argc != 2) {
+		shell_warn(shell, "Help: set_sensor_polling pdb1 <value>");
+		return;
+	}
+	int value = strtol(argv[1], NULL, 10);
+	if (value != 0 && value != 1) {
+		shell_warn(shell, "Help: set_sensor_polling pdb1 value should only accept 0 or 1");
+		return;
+	}
+
+	set_plat_sensor_pdb1_polling_enable_flag(value);
+	shell_print(shell, "set_sensor_polling pdb1 -> %d ,success!", value);
+	shell_print(shell, "Flag: all -> %d , ubc -> %d, pdb1 -> %d, vr -> %d, temp -> %d",
+		    get_plat_sensor_polling_enable_flag(),
+		    get_plat_sensor_ubc_polling_enable_flag(),
+		    get_plat_sensor_pdb1_polling_enable_flag(),
 		    get_plat_sensor_vr_polling_enable_flag(),
 		    get_plat_sensor_temp_polling_enable_flag());
 	return;
@@ -77,9 +102,10 @@ void cmd_set_plat_sensor_polling_vr(const struct shell *shell, size_t argc, char
 
 	set_plat_sensor_vr_polling_enable_flag(value);
 	shell_print(shell, "set_sensor_polling vr -> %d ,success!", value);
-	shell_print(shell, "Flag: all -> %d , ubc -> %d, vr -> %d, temp -> %d",
+	shell_print(shell, "Flag: all -> %d , ubc -> %d, pdb1 -> %d, vr -> %d, temp -> %d",
 		    get_plat_sensor_polling_enable_flag(),
 		    get_plat_sensor_ubc_polling_enable_flag(),
+		    get_plat_sensor_pdb1_polling_enable_flag(),
 		    get_plat_sensor_vr_polling_enable_flag(),
 		    get_plat_sensor_temp_polling_enable_flag());
 	return;
@@ -99,9 +125,10 @@ void cmd_set_plat_sensor_polling_temp(const struct shell *shell, size_t argc, ch
 
 	set_plat_sensor_temp_polling_enable_flag(value);
 	shell_print(shell, "set_sensor_polling temp -> %d ,success!", value);
-	shell_print(shell, "Flag: all -> %d , ubc -> %d, vr -> %d, temp -> %d",
+	shell_print(shell, "Flag: all -> %d , ubc -> %d, pdb1 -> %d, vr -> %d, temp -> %d",
 		    get_plat_sensor_polling_enable_flag(),
 		    get_plat_sensor_ubc_polling_enable_flag(),
+		    get_plat_sensor_pdb1_polling_enable_flag(),
 		    get_plat_sensor_vr_polling_enable_flag(),
 		    get_plat_sensor_temp_polling_enable_flag());
 	return;
@@ -109,9 +136,11 @@ void cmd_set_plat_sensor_polling_temp(const struct shell *shell, size_t argc, ch
 
 void cmd_get_plat_sensor_polling_all(const struct shell *shell, size_t argc, char **argv)
 {
-	shell_print(shell, "get_sensor_polling all -> %d , ubc -> %d, vr -> %d, temp -> %d ",
+	shell_print(shell,
+		    "get_sensor_polling all -> %d , ubc -> %d, pdb1 -> %d, vr -> %d, temp -> %d ",
 		    get_plat_sensor_polling_enable_flag(),
 		    get_plat_sensor_ubc_polling_enable_flag(),
+		    get_plat_sensor_pdb1_polling_enable_flag(),
 		    get_plat_sensor_vr_polling_enable_flag(),
 		    get_plat_sensor_temp_polling_enable_flag());
 	return;
@@ -122,6 +151,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	cmd_set_plat_sensor_polling,
 	SHELL_CMD(all, NULL, "set platform sensor polling all", cmd_set_plat_sensor_polling_all),
 	SHELL_CMD(ubc, NULL, "set platform sensor polling ubc", cmd_set_plat_sensor_polling_ubc),
+	SHELL_CMD(pdb1, NULL, "set platform sensor polling pdb1", cmd_set_plat_sensor_polling_pdb1),
 	SHELL_CMD(vr, NULL, "set platform sensor polling vr", cmd_set_plat_sensor_polling_vr),
 	SHELL_CMD(temp, NULL, "set platform sensor polling temp", cmd_set_plat_sensor_polling_temp),
 	SHELL_SUBCMD_SET_END);

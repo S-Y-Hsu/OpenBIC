@@ -1009,6 +1009,47 @@ bool post_common_sensor_read(sensor_cfg *cfg, void *args, int *const reading)
 	return true;
 }
 
+/*
+ * EE-verified calibration gain for PDB1 current/power readings.
+ * INA238 uses a single gain; SQ52206 gain depends on the MMC slot (port).
+ */
+#define PDB1_CALIBRATION_GAIN_DEFAULT 0.99f
+
+static const float pdb1_sq52206_calibration_gain[] = {
+	0.9967023f, /* port 0 */
+	0.9874854f, /* port 1 */
+	0.99f, /* port 2 */
+	0.9942768f, /* port 3 */
+};
+
+static float get_pdb1_calibration_gain(uint8_t sensor_type)
+{
+	if (sensor_type != sensor_dev_sq52206 || get_asic_board_id() == ASIC_BOARD_ID_EVB)
+		return PDB1_CALIBRATION_GAIN_DEFAULT;
+
+	uint8_t slot = get_mmc_slot();
+	if (slot >= ARRAY_SIZE(pdb1_sq52206_calibration_gain))
+		return PDB1_CALIBRATION_GAIN_DEFAULT;
+
+	return pdb1_sq52206_calibration_gain[slot];
+}
+
+bool post_pdb1_calibrated_read(sensor_cfg *cfg, void *args, int *const reading)
+{
+	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
+
+	if (reading != NULL) {
+		sensor_val *sval = (sensor_val *)reading;
+		float val = (float)sval->integer + (float)sval->fraction / 1000.0f;
+
+		val *= get_pdb1_calibration_gain(cfg->type);
+		sval->integer = (int16_t)val;
+		sval->fraction = (int16_t)((val - sval->integer) * 1000);
+	}
+
+	return post_common_sensor_read(cfg, args, reading);
+}
+
 // ASIC TEMP: report open circuit found by the thermal alert scan. The open status register
 // clears on read, so only the scan reads it; this hook just checks its flag.
 bool post_tmp_read(sensor_cfg *cfg, void *args, int *const reading)
