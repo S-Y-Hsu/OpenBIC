@@ -28,6 +28,7 @@
 #include "pldm_sensor.h"
 #include "plat_thermal.h"
 #include "plat_bootstrap.h"
+#include "plat_class.h"
 #include <errno.h>
 #include <string.h>
 #include <logging/log.h>
@@ -351,7 +352,11 @@ static struct plat_work plat_work_list[] = {
 	{ .name = "clk_buf_losb_sync", .fn = clk_buf_losb_sync, .interval_ms = 100, .max_fail = 10 },
 	{ .name = "heartbeat_led", .fn = heartbeat_led, .interval_ms = 250, .max_fail = 10 },
 	{ .name = "thermal_alert", .fn = thermal_alert, .interval_ms = 1000, .max_fail = 10 },
-	{ .name = "osfp_p3v3_en", .fn = osfp_p3v3_en, .interval_ms = 1000, .max_fail = 10 },
+	{ .name = "osfp_p3v3_en",
+	  .fn = osfp_p3v3_en,
+	  .interval_ms = 1000,
+	  .max_fail = 10,
+	  .evb_only = true },
 };
 
 static void plat_work_handler(struct k_work *work)
@@ -414,6 +419,8 @@ void plat_init_platform_queue(void)
 
 	for (size_t i = 0; i < ARRAY_SIZE(plat_work_list); i++) {
 		k_work_init_delayable(&plat_work_list[i].work, plat_work_handler);
+		if (plat_work_list[i].evb_only && get_asic_board_id() != ASIC_BOARD_ID_EVB)
+			continue;
 		k_work_schedule_for_queue(&plat_work_q_obj, &plat_work_list[i].work, K_NO_WAIT);
 	}
 }

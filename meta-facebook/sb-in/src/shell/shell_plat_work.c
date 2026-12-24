@@ -17,6 +17,7 @@
 #include <zephyr.h>
 #include <shell/shell.h>
 #include "plat_work.h"
+#include "plat_class.h"
 
 void cmd_plat_work_status(const struct shell *shell, size_t argc, char **argv)
 {
@@ -28,6 +29,9 @@ void cmd_plat_work_status(const struct shell *shell, size_t argc, char **argv)
 		if (list[i].suspended)
 			shell_print(shell, "%-20s %-8ums SUSPENDED (fail %u)", list[i].name,
 				    list[i].interval_ms, list[i].fail_cnt);
+		else if (list[i].evb_only && get_asic_board_id() != ASIC_BOARD_ID_EVB)
+			shell_print(shell, "%-20s %-8ums EVB only", list[i].name,
+				    list[i].interval_ms);
 		else
 			shell_print(shell, "%-20s %-8ums running", list[i].name,
 				    list[i].interval_ms);
