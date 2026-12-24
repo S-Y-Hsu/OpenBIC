@@ -28,6 +28,7 @@ struct plat_work {
 	uint8_t max_fail; // consecutive failures before the work is suspended
 	uint8_t fail_cnt;
 	bool suspended;
+	bool evb_only; // not scheduled unless the board type is EVB
 	struct k_work_delayable work;
 };
 

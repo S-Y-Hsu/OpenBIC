@@ -90,7 +90,8 @@ bool pca9554_write(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t val)
  * U200053 io0~5 PRE_OSFP_P1~P6 (presence) drive U200051 io0~5 FM_P3V3_P1~P6_EN:
  *   PRE_OSFP high (absent)  -> EN 0
  *   PRE_OSFP low  (present) -> EN 1
- * The IO expanders are on standby power, so no DC on check.
+ * The IO expanders are only accessible after DC on, so they are set up on the first sync
+ * after every DC on.
  */
 static bool osfp_p3v3_ioexp_ready = false;
 
@@ -136,7 +137,13 @@ int osfp_p3v3_en_sync(void)
 	if (get_asic_board_id() != ASIC_BOARD_ID_EVB)
 		return 0;
 
-	// init failed at boot: retry it, it also syncs EN
+	// IO expanders lose power at DC off: init again after the next DC on
+	if (!is_mb_dc_on()) {
+		osfp_p3v3_ioexp_ready = false;
+		return 0;
+	}
+
+	// first sync after DC on (or init failed): init, it also syncs EN
 	if (!osfp_p3v3_ioexp_ready)
 		return osfp_p3v3_ioexp_init() ? 0 : -EIO;
 
