@@ -28,6 +28,7 @@
 #include "pldm_sensor.h"
 #include "plat_thermal.h"
 #include "plat_bootstrap.h"
+#include "plat_clock.h"
 #include <errno.h>
 #include <string.h>
 #include <logging/log.h>
@@ -276,6 +277,80 @@ static int clk_buf_losb_sync(struct plat_work *pw)
 	return 0;
 }
 
+/* Clock status check, same as sb-el clk_apll_check_work: every 10 s while DC on, check the
+ * U86/U618 APLL, the U618 DPLL and the BUFF0~3 LOSB pins (read again here, not shared with
+ * clk_buf_losb_sync). An event is only asserted, once per DC cycle: the status may toggle, and a
+ * deassert would send a BMC event every toggle. DC on (MODULE_PWRGD) clears them with
+ * reset_error_log_event(). A failed read only skips that check, so the work is never suspended.
+ */
+static const char *const clk_status_event_name[CLK_STATUS_EVENT_MAX] = {
+	[CLK_STATUS_U86_APLL] = "CLK_GEN_100M_U86 APLL unlock",
+	[CLK_STATUS_U618_APLL] = "CLK_GEN_312_5M_U618 APLL unlock",
+	[CLK_STATUS_U618_DPLL] = "CLK_GEN_312_5M_U618 DPLL unlock",
+	[CLK_STATUS_BUFF0_U85_LOS] = "BUFF0_100M (U85) LOS",
+	[CLK_STATUS_BUFF1_U690_LOS] = "BUFF1_100M (U690) LOS",
+	[CLK_STATUS_BUFF2_U88_LOS] = "BUFF2_100M (U88) LOS",
+	[CLK_STATUS_BUFF3_U712_LOS] = "BUFF3_100M (U712) LOS",
+};
+
+const char *clk_status_event_get_name(uint16_t index)
+{
+	return (index < CLK_STATUS_EVENT_MAX) ? clk_status_event_name[index] : "Unknown";
+}
+
+static void clk_status_assert(uint8_t index)
+{
+	if (!error_log_event(MAKE_ERR_CODE(CLOCK_TRIGGER_CAUSE, index), LOG_ASSERT))
+		return;
+
+	LOG_ERR("Clock event: %s", clk_status_event_get_name(index));
+	plat_send_bmc_event(ASTRID_CLK_GEN_100M_U86_APLL_UNLOCK + index, true, 0, 0);
+}
+
+// -EBUSY: clock EEPROM update in progress, skip quietly
+static void clk_status_check_lock(uint8_t clk_index, bool dpll, uint8_t event)
+{
+	bool locked = false;
+	int ret = dpll ? clock_get_dpll_lock(clk_index, &locked) :
+			 clock_get_apll_lock(clk_index, &locked);
+
+	if (ret) {
+		if (ret != -EBUSY)
+			LOG_WRN("%s check failed (%d)", clk_status_event_get_name(event), ret);
+		return;
+	}
+
+	if (!locked)
+		clk_status_assert(event);
+}
+
+static int clk_status_check(struct plat_work *pw)
+{
+	ARG_UNUSED(pw);
+
+	if (!is_mb_dc_on() || !is_update_state_idle())
+		return 0;
+
+	clk_status_check_lock(CLK_GEN_100M_U86, false, CLK_STATUS_U86_APLL);
+	clk_status_check_lock(CLK_GEN_312_5M_U618, false, CLK_STATUS_U618_APLL);
+	clk_status_check_lock(CLK_GEN_312_5M_U618, true, CLK_STATUS_U618_DPLL);
+
+	// LOSB is active low
+	uint8_t val = 0;
+	if (pca6416a_i2c_read(PCA6416A_U753, PCA6416A_INPUT_PORT_1, &val, 1)) {
+		for (uint8_t i = 0; i < 3; i++) {
+			if (!(val & BIT(i)))
+				clk_status_assert(CLK_STATUS_BUFF0_U85_LOS + i);
+		}
+	} else {
+		LOG_WRN("Failed to read BUFF0~2 LOSB");
+	}
+	if (gpio_get(BUFF3_100M_LOSB_MMC) == GPIO_LOW)
+		clk_status_assert(CLK_STATUS_BUFF3_U712_LOS);
+
+	return 0;
+}
+
 /* Heartbeat LED, same as sb-el: toggle every interval_ms, paced by the hottest ASIC sensor
  *   all <= 70 C: 500 ms, any <= 100 C: 250 ms, any > 100 C or unreadable: 50 ms
  *   all <= 70 C but a power fault happened (heartbeat_led_event): 1000 ms
@@ -345,6 +420,7 @@ static struct plat_work plat_work_list[] = {
 	{ .name = "clk_buf_losb_sync", .fn = clk_buf_losb_sync, .interval_ms = 100, .max_fail = 10 },
 	{ .name = "heartbeat_led", .fn = heartbeat_led, .interval_ms = 250, .max_fail = 10 },
 	{ .name = "thermal_alert", .fn = thermal_alert, .interval_ms = 1000, .max_fail = 10 },
+	{ .name = "clk_status_check", .fn = clk_status_check, .interval_ms = 10000, .max_fail = 10 },
 };
 
 static void plat_work_handler(struct k_work *work)

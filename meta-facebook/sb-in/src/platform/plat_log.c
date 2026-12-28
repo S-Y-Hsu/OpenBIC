@@ -196,6 +196,9 @@ bool get_error_data(uint16_t error_code, uint8_t *data)
 	case SGPIO_EVENT_TRIGGER_CAUSE:
 		// no error data: the payload already says which SGPIO input was asserted
 		return false;
+	case CLOCK_TRIGGER_CAUSE:
+		// no error data: the payload already says which clock check failed
+		return false;
 	case TEMPERATURE_TRIGGER_CAUSE:
 		return plat_thermal_get_error_data(ERR_CODE_GET_PAYLOAD(error_code), data);
 	case POWER_ON_SEQUENCE_TRIGGER_CAUSE: {

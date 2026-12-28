@@ -41,4 +41,18 @@ void plat_bootstrap_trigger_dc_on_apply(void);
 void set_sgpio_fault_scan_enable_flag(bool enable);
 void set_heartbeat_led_event_flag(bool flag);
 
+// CLOCK_TRIGGER_CAUSE payload, BMC event source is ASTRID_CLK_GEN_100M_U86_APLL_UNLOCK + index
+enum CLK_STATUS_EVENT_E {
+	CLK_STATUS_U86_APLL,
+	CLK_STATUS_U618_APLL,
+	CLK_STATUS_U618_DPLL,
+	CLK_STATUS_BUFF0_U85_LOS,
+	CLK_STATUS_BUFF1_U690_LOS,
+	CLK_STATUS_BUFF2_U88_LOS,
+	CLK_STATUS_BUFF3_U712_LOS,
+	CLK_STATUS_EVENT_MAX,
+};
+
+const char *clk_status_event_get_name(uint16_t index);
+
 #endif

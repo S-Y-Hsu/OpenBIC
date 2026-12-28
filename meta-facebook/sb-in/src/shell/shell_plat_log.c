@@ -23,6 +23,7 @@
 #include "plat_hook.h"
 #include "plat_power_seq.h"
 #include "plat_thermal.h"
+#include "plat_work.h"
 
 void cmd_set_event(const struct shell *shell, size_t argc, char **argv)
 {
@@ -145,6 +146,12 @@ void cmd_log_dump(const struct shell *shell, size_t argc, char **argv)
 			shell_print(shell, "\tSGPIO_EVENT");
 			shell_print(shell, "\t\t%s",
 				    sgpio_event_get_name(ERR_CODE_GET_PAYLOAD(log.err_code)));
+			err_data_len = 0;
+			break;
+		case CLOCK_TRIGGER_CAUSE:
+			shell_print(shell, "\tCLOCK_TRIGGER");
+			shell_print(shell, "\t\t%s",
+				    clk_status_event_get_name(ERR_CODE_GET_PAYLOAD(log.err_code)));
 			err_data_len = 0;
 			break;
 		case TEMPERATURE_TRIGGER_CAUSE: {
