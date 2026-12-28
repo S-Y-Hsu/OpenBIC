@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "plat_clock.h"
+#include "shell_plat_clock.h"
 
 #define CLOCK_SET_MAX_VALUES 4
 
@@ -183,18 +184,11 @@ static int clock_status_clear_one(const struct shell *shell, const clock_compnt_
 	return ret;
 }
 
-static int cmd_clock_status_get(const struct shell *shell, size_t argc, char **argv)
+int clock_status_get_all(const struct shell *shell)
 {
-	uint8_t index = 0;
-
-	if (strcmp(argv[1], "all")) {
-		if (!parse_clock(shell, argv[1], &index))
-			return -EINVAL;
-		return clock_status_get_one(shell, clock_get_info(index));
-	}
-
 	int result = 0;
-	for (index = 0; index < CLK_COMPONENT_MAX; index++) {
+
+	for (uint8_t index = 0; index < CLK_COMPONENT_MAX; index++) {
 		if (!clock_is_supported(index))
 			continue;
 
@@ -207,18 +201,11 @@ static int cmd_clock_status_get(const struct shell *shell, size_t argc, char **a
 	return result;
 }
 
-static int cmd_clock_status_clear(const struct shell *shell, size_t argc, char **argv)
+int clock_status_clear_all(const struct shell *shell)
 {
-	uint8_t index = 0;
-
-	if (strcmp(argv[1], "all")) {
-		if (!parse_clock(shell, argv[1], &index))
-			return -EINVAL;
-		return clock_status_clear_one(shell, clock_get_info(index));
-	}
-
 	int result = 0;
-	for (index = 0; index < CLK_COMPONENT_MAX; index++) {
+
+	for (uint8_t index = 0; index < CLK_COMPONENT_MAX; index++) {
 		const clock_compnt_mapping *info = clock_get_info(index);
 
 		// only the clock buffers have a status to clear
@@ -230,6 +217,30 @@ static int cmd_clock_status_clear(const struct shell *shell, size_t argc, char *
 	}
 
 	return result;
+}
+
+static int cmd_clock_status_get(const struct shell *shell, size_t argc, char **argv)
+{
+	uint8_t index = 0;
+
+	if (!strcmp(argv[1], "all"))
+		return clock_status_get_all(shell);
+
+	if (!parse_clock(shell, argv[1], &index))
+		return -EINVAL;
+	return clock_status_get_one(shell, clock_get_info(index));
+}
+
+static int cmd_clock_status_clear(const struct shell *shell, size_t argc, char **argv)
+{
+	uint8_t index = 0;
+
+	if (!strcmp(argv[1], "all"))
+		return clock_status_clear_all(shell);
+
+	if (!parse_clock(shell, argv[1], &index))
+		return -EINVAL;
+	return clock_status_clear_one(shell, clock_get_info(index));
 }
 
 /* ===== Command registration ===== */

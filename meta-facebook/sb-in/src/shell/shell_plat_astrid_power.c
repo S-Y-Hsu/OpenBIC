@@ -9,10 +9,15 @@
 #include "plat_pldm_sensor.h"
 #include "plat_class.h"
 #include "plat_util.h"
+#include "shell_plat_clock.h"
 
 #define STEP_ON_MAX_PWRGD 4
 #define STEP_ON_PWRGD_TIMEOUT_MS 1500
 #define STEP_ON_PWRGD_POLL_MS 10
+// same as sb-el: after the last clock enable, wait for the clocks to settle, then clear the
+// latched LOS left from power up and show every clock status
+#define STEP_ON_CLOCK_CHECK_STEP "FM_ASTRID_CLK_312MHZ_EN_N"
+#define STEP_ON_CLOCK_SETTLE_MS 1000
 
 typedef struct {
 	const char *name;
@@ -264,6 +269,14 @@ void cmd_astrid_steps_on(const struct shell *shell, size_t argc, char **argv)
 	}
 
 	power_steps++;
+
+	if (!strcmp(entry->name, STEP_ON_CLOCK_CHECK_STEP)) {
+		k_msleep(STEP_ON_CLOCK_SETTLE_MS);
+		shell_print(shell, "clock status clear all:");
+		clock_status_clear_all(shell);
+		shell_print(shell, "clock status get all:");
+		clock_status_get_all(shell);
+	}
 
 	// VR PMBus needs P3V3 and P5V, start VR / UBC polling before MODULE_PWRGD is up
 	if (get_plat_sensor_one_step_enable_flag() != ONE_STEP_POWER_MAGIC_NUMBER &&
