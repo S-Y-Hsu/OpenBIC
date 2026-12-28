@@ -68,6 +68,8 @@ enum LOG_ERROR_TRIGGER_CAUSE {
 	// payload: SGPIO number in sgpio_event_table, no error data
 	TEMPERATURE_TRIGGER_CAUSE = 0x7,
 	// payload: THERMAL_ALERT_PAYLOAD(kind, sensor num), see plat_thermal.h
+	CLOCK_TRIGGER_CAUSE = 0x8,
+	// payload: CLK_STATUS_EVENT_E, no error data
 	MAX_TRIGGER_CAUSE = 0x10, // trigger cause maximum 4 bits
 };
 
