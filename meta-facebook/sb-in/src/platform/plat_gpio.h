@@ -31,13 +31,13 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(FM_ASIC_0_THERMTRIP_R_N) \
 	gpio_name_to_num(RST_ASTRID_PWR_ON_PLD_R1_N) \
 	gpio_name_to_num(BUFF3_100M_LOSB_MMC) \
-	gpio_name_to_num(Reserve_GPIO03) \
+	gpio_name_to_num(ASIC_HBM_ID0) \
 	gpio_name_to_num(ZORAVDD_I2C_LV_EN) \
 	gpio_name_to_num(ALL_VR_PM_ALERT_R_N) \
 	gpio_name_to_num(SMB_HAMSA_MMC_LVC33_ALERT_N) \
 	gpio_name_to_num(FM_PLD_UBC_EN_R)
 #define name_gpio1	\
-	gpio_name_to_num(ZORA01_HBM_CATTRIP_MMC_LVC33_ALARM) \
+	gpio_name_to_num(ZORA00_HBM_CATTRIP_MMC_ALARM) \
 	gpio_name_to_num(Reserve_GPIO11) \
 	gpio_name_to_num(Reserve_GPIO12) \
 	gpio_name_to_num(Reserve_GPIO13) \
@@ -47,13 +47,13 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(Reserve_GPIO17)
 #define name_gpio2	\
 	gpio_name_to_num(HAMSA_UART_MUX_SEL_R) \
-	gpio_name_to_num(Reserve_GPIO21) \
-	gpio_name_to_num(ZORA10_CHIP_STRAP0_MMC) \
-	gpio_name_to_num(Reserve_GPIO23) \
-	gpio_name_to_num(Reserve_GPIO24) \
+	gpio_name_to_num(VR_VENDOR_TYPE_2) \
+	gpio_name_to_num(VR_VENDOR_TYPE_3) \
+	gpio_name_to_num(VR_VENDOR_TYPE_0) \
+	gpio_name_to_num(VR_VENDOR_TYPE_1) \
 	gpio_name_to_num(MMC_U684_OE) \
 	gpio_name_to_num(MMC_U626_OE) \
-	gpio_name_to_num(Reserve_GPIO27)
+	gpio_name_to_num(ZORA01_HBM_CATTRIP_MMC_ALARM)
 #define name_gpio3	\
 	gpio_name_to_num(Reserve_GPIO30) \
 	gpio_name_to_num(Reserve_GPIO31) \
@@ -78,7 +78,7 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(SMB_ZORA01_CRM_ALERT_N_LS_LVC33_MMC) \
 	gpio_name_to_num(SMB_ZORA10_CRM_ALERT_N_LS_LVC33_MMC) \
 	gpio_name_to_num(FM_OWL_W_UART_MUX_SEL_00) \
-	gpio_name_to_num(Reserve_GPIO55) \
+	gpio_name_to_num(P0_CLKGEN_READY_MMC_N) \
 	gpio_name_to_num(RST_EUSB_PLD_1V8_R_N) \
 	gpio_name_to_num(ZORA11_HBM_CATTRIP_MMC_LVC33_ALARM)
 #define name_gpio6	\
@@ -127,7 +127,7 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(Reserve_GPIOA6) \
 	gpio_name_to_num(Reserve_GPIOA7)
 #define name_gpioB	\
-	gpio_name_to_num(ZORA00_HBM_CATTRIP_MMC_LVC33_ALARM) \
+	gpio_name_to_num(MMC_RECOVERY_R_N) \
 	gpio_name_to_num(FM_OWL_E_UART_MUX_SEL_02) \
 	gpio_name_to_num(FM_OWL_E_UART_MUX_SEL_00) \
 	gpio_name_to_num(FM_OWL_E_UART_MUX_SEL_01) \
@@ -155,8 +155,8 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(Reserve_GPIOD7)
 #define name_gpioE	\
 	gpio_name_to_num(PRSNT_PDB_SENSOR_N_R) \
-	gpio_name_to_num(I3C_INGRID_ALERT_N) \
-	gpio_name_to_num(Reserve_GPIOE2) \
+	gpio_name_to_num(I3C_INGRID_ALERT_R_N) \
+	gpio_name_to_num(ZORA10_CHIP_STRAP0_MMC) \
 	gpio_name_to_num(Reserve_GPIOE3) \
 	gpio_name_to_num(Reserve_GPIOE4) \
 	gpio_name_to_num(EN_MMC_CLKGEN_SW_R) \
@@ -164,7 +164,7 @@ bool plat_sgpio_init(void);
 	gpio_name_to_num(Reserve_GPIOE7)
 #define name_gpioF	\
 	gpio_name_to_num(Reserve_GPIOF0) \
-	gpio_name_to_num(Reserve_GPIOF1) \
+	gpio_name_to_num(ASIC_HBM_ID1) \
 	gpio_name_to_num(Reserve_GPIOF2) \
 	gpio_name_to_num(Reserve_GPIOF3)
 
