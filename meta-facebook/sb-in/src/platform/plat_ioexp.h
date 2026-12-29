@@ -66,7 +66,8 @@ enum PCA9554_REG {
 #define U200053_IO_BUS I2C_BUS1
 #define U200053_IO_ADDR 0x3B // 7-bit
 
-// U200051 io0~5 = FM_P3V3_P1~P6_EN (output), io6 input, io7 output default 1
+// U200051 io0~5 = FM_P3V3_P1~P6_EN (output), io6 = LEAK2_DETECT (input),
+// io7 = LEAK2_DETECT_ALERT_CPLD_N (output, default 1: no leak)
 #define U200051_IO_OUTPUT_DEFAULT 0x80
 #define U200051_IO_CONFIG 0x40
 // U200053 io0~5 = PRE_OSFP_P1~P6 (input), io6 output default 1, io7 input
@@ -74,6 +75,8 @@ enum PCA9554_REG {
 #define U200053_IO_CONFIG 0xBF
 
 #define OSFP_P3V3_PORT_MASK GENMASK(5, 0) // io0~5 of U200051 / U200053
+#define U200051_LEAK2_DETECT_BIT BIT(6)
+#define U200051_LEAK2_ALERT_N_BIT BIT(7)
 
 /* pca6416a */
 bool pca6416a_i2c_read(uint8_t idx, uint8_t offset, uint8_t *data, uint8_t len);
@@ -85,6 +88,8 @@ bool pca9554_write(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t val);
 /* OSFP P3V3 hot-plug (EVB only) */
 bool osfp_p3v3_ioexp_init(void);
 int osfp_p3v3_en_sync(void);
+/* EVB leak detect */
+int evb_leak_detect_sync(void);
 /* other */
 void ioexp_init(void);
 

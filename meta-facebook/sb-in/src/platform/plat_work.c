@@ -348,6 +348,14 @@ static int osfp_p3v3_en(struct plat_work *pw)
 	return osfp_p3v3_en_sync();
 }
 
+// LEAK2_DETECT -> LEAK2_DETECT_ALERT_CPLD_N, EVB only, see plat_ioexp.c
+static int evb_leak_detect(struct plat_work *pw)
+{
+	ARG_UNUSED(pw);
+
+	return evb_leak_detect_sync();
+}
+
 static struct plat_work plat_work_list[] = {
 	{ .name = "clk_buf_losb_sync", .fn = clk_buf_losb_sync, .interval_ms = 100, .max_fail = 10 },
 	{ .name = "heartbeat_led", .fn = heartbeat_led, .interval_ms = 250, .max_fail = 10 },
@@ -355,6 +363,11 @@ static struct plat_work plat_work_list[] = {
 	{ .name = "osfp_p3v3_en",
 	  .fn = osfp_p3v3_en,
 	  .interval_ms = 1000,
+	  .max_fail = 10,
+	  .evb_only = true },
+	{ .name = "evb_leak_detect",
+	  .fn = evb_leak_detect,
+	  .interval_ms = 30,
 	  .max_fail = 10,
 	  .evb_only = true },
 };

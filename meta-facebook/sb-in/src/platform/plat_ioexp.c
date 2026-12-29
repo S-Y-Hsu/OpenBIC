@@ -164,6 +164,39 @@ int osfp_p3v3_en_sync(void)
 	return 0;
 }
 
+/* EVB leak detect
+ * U200051 io7 LEAK2_DETECT_ALERT_CPLD_N is the inverse of io6 LEAK2_DETECT:
+ *   LEAK2_DETECT high (leak) -> alert 0
+ *   LEAK2_DETECT low         -> alert 1
+ * U200051 is set up by the OSFP P3V3 sync after DC on, so wait for it.
+ */
+int evb_leak_detect_sync(void)
+{
+	if (!is_mb_dc_on() || !osfp_p3v3_ioexp_ready)
+		return 0;
+
+	uint8_t in = 0;
+	uint8_t out = 0;
+	if (!pca9554_read(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_INPUT_PORT, &in) ||
+	    !pca9554_read(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_OUTPUT_PORT, &out))
+		return -EIO;
+
+	bool leak = (in & U200051_LEAK2_DETECT_BIT) != 0;
+	uint8_t new_out = leak ? (out & ~U200051_LEAK2_ALERT_N_BIT) :
+				 (out | U200051_LEAK2_ALERT_N_BIT);
+	if (new_out == out)
+		return 0;
+
+	if (!pca9554_write(U200051_IO_BUS, U200051_IO_ADDR, PCA9554_OUTPUT_PORT, new_out))
+		return -EIO;
+
+	if (leak)
+		LOG_WRN("LEAK2_DETECT asserted, LEAK2_DETECT_ALERT_CPLD_N -> 0");
+	else
+		LOG_INF("LEAK2_DETECT deasserted, LEAK2_DETECT_ALERT_CPLD_N -> 1");
+	return 0;
+}
+
 /* other */
 void ioexp_init(void)
 {
