@@ -188,6 +188,8 @@ LOG_MODULE_REGISTER(mp29526);
 #define MP29526_REG_OV_VID_THR 0x06 /* 2B, 1mV/LSB */
 #define MP29526_REG_UV_VID_THR 0x07 /* 2B, 1mV/LSB */
 #define MP29526_REG_OV_CFG 0x08 /* 1B */
+#define MP29526_REG_VOLOOP_CFG 0x23 /* 2B */
+#define MP29526_VOLOOP_DC_CAL_EN BIT(0)
 #define MP29526_REG_STATUS_MFR_PROTECT 0x80 /* 2B, read only */
 
 /* ---- Page 9 : MPS registers, all rails ----------------------------------- */
@@ -552,6 +554,48 @@ static bool mp29526_read_trim_mv(const sensor_cfg *cfg, float *trim_mv)
 	return true;
 }
 
+/* VOUT_CAL_OFFSET (23h) follows VOUT_MODE */
+static bool mp29526_read_cal_offset_mv(const sensor_cfg *cfg, float vid_step, float *cal_mv)
+{
+	uint8_t data[2] = { 0 };
+	if (!mp29526_i2c_read(cfg->port, cfg->target_addr, MP29526_REG_VOUT_CAL_OFFSET, data,
+			      sizeof(data))) {
+		return false;
+	}
+
+	*cal_mv = (float)((int16_t)le16(data)) * vid_step * 1000.0f;
+	return true;
+}
+
+/*
+ * real vout = VOUT_COMMAND (21h) + VOUT_TRIM (22h) + VOUT_CAL_OFFSET (23h)
+ * VOUT_TRIM only works when DC loop is enabled (VOLOOP_CFG bit0)
+ */
+static bool mp29526_read_vout_offset_mv(sensor_cfg *cfg, uint8_t rail, float vid_step,
+					float *offset_mv)
+{
+	if (!mp29526_select_mfr_page(cfg, rail))
+		return false;
+
+	uint8_t voloop[2] = { 0 };
+	if (!mp29526_i2c_read(cfg->port, cfg->target_addr, MP29526_REG_VOLOOP_CFG, voloop,
+			      sizeof(voloop))) {
+		return false;
+	}
+
+	if (!mp29526_select_rail(cfg, rail))
+		return false;
+
+	float trim_mv = 0, cal_mv = 0;
+	if ((le16(voloop) & MP29526_VOLOOP_DC_CAL_EN) && !mp29526_read_trim_mv(cfg, &trim_mv))
+		return false;
+	if (!mp29526_read_cal_offset_mv(cfg, vid_step, &cal_mv))
+		return false;
+
+	*offset_mv = trim_mv + cal_mv;
+	return true;
+}
+
 bool mp29526_get_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt)
 {
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
@@ -570,11 +614,11 @@ bool mp29526_get_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt
 		return false;
 	}
 
-	float trim_mv = 0;
-	if (!mp29526_read_trim_mv(cfg, &trim_mv))
+	float offset_mv = 0;
+	if (!mp29526_read_vout_offset_mv(cfg, rail, vid_step, &offset_mv))
 		return false;
 
-	float vout_mv = (float)le16(data) * vid_step * 1000.0f + trim_mv;
+	float vout_mv = (float)le16(data) * vid_step * 1000.0f + offset_mv;
 	if (vout_mv < 0)
 		vout_mv = 0;
 
@@ -594,11 +638,11 @@ bool mp29526_set_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt
 	if (!mp29526_select_rail(cfg, rail))
 		return false;
 
-	float trim_mv = 0;
-	if (!mp29526_read_trim_mv(cfg, &trim_mv))
+	float offset_mv = 0;
+	if (!mp29526_read_vout_offset_mv(cfg, rail, vid_step, &offset_mv))
 		return false;
 
-	float target_mv = (float)(*millivolt) - trim_mv;
+	float target_mv = (float)(*millivolt) - offset_mv;
 	if (target_mv < 0)
 		target_mv = 0;
 
@@ -663,14 +707,19 @@ bool mp29526_get_vout_offset(sensor_cfg *cfg, uint8_t rail, uint16_t *vout_offse
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 	CHECK_NULL_ARG_WITH_RETURN(vout_offset, false);
 
+	float vid_step = mp29526_get_vid_step(cfg, rail);
+	if (vid_step == 0)
+		return false;
+
 	if (!mp29526_select_rail(cfg, rail))
 		return false;
 
-	float trim_mv = 0;
-	if (!mp29526_read_trim_mv(cfg, &trim_mv))
+	/* offset = VOUT_TRIM (22h) + VOUT_CAL_OFFSET (23h) */
+	float offset_mv = 0;
+	if (!mp29526_read_vout_offset_mv(cfg, rail, vid_step, &offset_mv))
 		return false;
 
-	*vout_offset = (uint16_t)((trim_mv < 0) ? 0 : trim_mv);
+	*vout_offset = (uint16_t)((offset_mv < 0) ? 0 : (offset_mv + 0.5f));
 	return true;
 }
 
@@ -679,18 +728,31 @@ bool mp29526_set_vout_offset(sensor_cfg *cfg, uint8_t rail, uint16_t *write_vout
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 	CHECK_NULL_ARG_WITH_RETURN(write_vout_offset, false);
 
+	float vid_step = mp29526_get_vid_step(cfg, rail);
+	if (vid_step == 0)
+		return false;
+
 	if (!mp29526_select_rail(cfg, rail))
 		return false;
 
-	float code_f = (float)(*write_vout_offset) / MP29526_VOUT_TRIM_LSB_MV;
-	if (code_f > (float)INT16_MAX) {
+	/*
+	 * total offset = VOUT_TRIM (22h) + VOUT_CAL_OFFSET (23h). 23h is set by
+	 * the VR config and left untouched; only 22h takes the remainder so that
+	 * get_vout_offset reads back the requested value.
+	 */
+	float cal_mv = 0;
+	if (!mp29526_read_cal_offset_mv(cfg, vid_step, &cal_mv))
+		return false;
+
+	float code_f = ((float)(*write_vout_offset) - cal_mv) / MP29526_VOUT_TRIM_LSB_MV;
+	if (code_f > (float)INT16_MAX || code_f < (float)INT16_MIN) {
 		LOG_ERR("VR[0x%x] vout trim %d mV overflows the signed 16-bit field", cfg->num,
 			*write_vout_offset);
 		return false;
 	}
 
 	uint8_t data[2] = { 0 };
-	put_le16(data, (uint16_t)((int16_t)(code_f + 0.5f)));
+	put_le16(data, (uint16_t)((int16_t)(code_f + ((code_f < 0) ? -0.5f : 0.5f))));
 
 	return mp29526_i2c_write(cfg->port, cfg->target_addr, MP29526_REG_VOUT_TRIM, data,
 				 sizeof(data));
@@ -819,7 +881,8 @@ bool mp29526_get_peak(sensor_cfg *cfg, uint8_t rail, uint8_t reg, float *val)
 		if (!mp29526_get_fw_config_mode(cfg, &fw_mode))
 			return false;
 
-		if (fw_mode == MP29526_FW_CONFIG_MODE_HP || fw_mode == MP29526_FW_CONFIG_MODE_INTEL) {
+		if (fw_mode == MP29526_FW_CONFIG_MODE_HP ||
+		    fw_mode == MP29526_FW_CONFIG_MODE_INTEL) {
 			lsb = 0.0001f;
 		} else if (fw_mode == MP29526_FW_CONFIG_MODE_DELL) {
 			lsb = 0.001f;
