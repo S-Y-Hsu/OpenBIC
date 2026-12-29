@@ -331,6 +331,10 @@ static int clk_status_check(struct plat_work *pw)
 	if (!is_mb_dc_on() || !is_update_state_idle())
 		return 0;
 
+	// the U618 read switches the clock path GPIOs, so polling off keeps a manual setting
+	if (!get_plat_sensor_polling_enable_flag())
+		return 0;
+
 	clk_status_check_lock(CLK_GEN_100M_U86, false, CLK_STATUS_U86_APLL);
 	clk_status_check_lock(CLK_GEN_312_5M_U618, false, CLK_STATUS_U618_APLL);
 	clk_status_check_lock(CLK_GEN_312_5M_U618, true, CLK_STATUS_U618_DPLL);
