@@ -8,6 +8,7 @@
 #include "plat_i2c.h"
 #include "plat_pldm_sensor.h"
 #include "plat_class.h"
+#include "plat_hwmon.h"
 #include "plat_util.h"
 #include "shell_plat_clock.h"
 
@@ -18,6 +19,8 @@
 // latched LOS left from power up and show every clock status
 #define STEP_ON_CLOCK_CHECK_STEP "FM_ASTRID_CLK_312MHZ_EN_N"
 #define STEP_ON_CLOCK_SETTLE_MS 1000
+// same as sb-el: turn the EVB fan on once P5V is good, MODULE_PWRGD only comes after the last step
+#define STEP_ON_FAN_ON_STEP "FM_P5V_EN"
 
 typedef struct {
 	const char *name;
@@ -27,14 +30,9 @@ typedef struct {
 } astrid_step_on_t;
 
 #define PWRGD_LIST(...) .pwrgd_cnt = sizeof((uint8_t[]){ __VA_ARGS__ }), .pwrgd = { __VA_ARGS__ }
-#define STEP_ON(_name, ...)                                                                        \
-	{                                                                                          \
-		.name = _name, .active_low = false, PWRGD_LIST(__VA_ARGS__)                        \
-	}
+#define STEP_ON(_name, ...) { .name = _name, .active_low = false, PWRGD_LIST(__VA_ARGS__) }
 #define STEP_ON_NO_PWRGD(_name, _active_low)                                                       \
-	{                                                                                          \
-		.name = _name, .active_low = _active_low, .pwrgd_cnt = 0                           \
-	}
+	{ .name = _name, .active_low = _active_low, .pwrgd_cnt = 0 }
 
 /* Power-up order. Step i is CPLD reg (0x3B + i / 8) bit (7 - i % 8), 0x3B bit7 ~ 0x41 bit6. */
 // clang-format off
@@ -270,6 +268,10 @@ void cmd_astrid_steps_on(const struct shell *shell, size_t argc, char **argv)
 
 	power_steps++;
 
+	if (!strcmp(entry->name, STEP_ON_FAN_ON_STEP) && sgpio_get(PWRGD_P5V_R) == GPIO_HIGH) {
+		plat_set_fan_duty(FAN_DUTY_DC_ON);
+	}
+
 	if (!strcmp(entry->name, STEP_ON_CLOCK_CHECK_STEP)) {
 		k_msleep(STEP_ON_CLOCK_SETTLE_MS);
 		shell_print(shell, "clock status clear all:");
@@ -302,6 +304,10 @@ void cmd_astrid_disable_steps_on(const struct shell *shell, size_t argc, char **
 		shell_error(shell, "disable 1-step mode fail!");
 		return;
 	}
+
+	// all rails are off. MODULE_PWRGD has no falling edge if steps on stopped halfway, so the
+	// ISR cannot turn the fan off
+	plat_set_fan_duty(FAN_DUTY_DC_OFF);
 
 	power_steps = 0;
 	set_plat_sensor_one_step_enable_flag(0);

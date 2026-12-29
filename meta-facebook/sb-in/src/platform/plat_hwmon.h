@@ -25,5 +25,6 @@
 
 void init_pwm_dev(void);
 int ast_pwm_set(int duty, uint32_t port);
+void plat_set_fan_duty(int duty);
 
 #endif

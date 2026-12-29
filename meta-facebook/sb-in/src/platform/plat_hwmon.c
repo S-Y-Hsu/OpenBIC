@@ -17,6 +17,7 @@
 #include <drivers/pwm.h>
 #include <logging/log.h>
 #include "plat_hwmon.h"
+#include "plat_class.h"
 
 LOG_MODULE_REGISTER(plat_hwmon);
 
@@ -56,4 +57,14 @@ int ast_pwm_set(int duty, uint32_t port)
 	//dev, pwm, period, pulse, flags
 	pwm_pin_set_cycles(pwm6_dev, port, PWM_PERIOD, (PWM_PERIOD * duty / 100), 0);
 	return 0;
+}
+
+/* only the EVB has a fan controlled by MMC */
+void plat_set_fan_duty(int duty)
+{
+	if (get_asic_board_id() != ASIC_BOARD_ID_EVB) {
+		return;
+	}
+
+	ast_pwm_set(duty, PWM_PORT6);
 }
