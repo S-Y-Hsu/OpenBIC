@@ -78,6 +78,45 @@ enum PCA9554_REG {
 #define U200051_LEAK2_DETECT_BIT BIT(6)
 #define U200051_LEAK2_ALERT_N_BIT BIT(7)
 
+/* EVB only IO expanders below are powered by DC (accessible after DC on) */
+
+/* tca6424a U200060 */
+#define TCA6424A_U200060_BUS I2C_BUS2
+#define TCA6424A_U200060_ADDR 0x22 // 7-bit
+#define TCA6424A_OUTPUT_PORT_0 0x04
+#define TCA6424A_OUTPUT_PORT_1 0x05
+#define TCA6424A_OUTPUT_PORT_2 0x06
+#define TCA6424A_CONFIG_0 0x0C
+// CONFIG register of the same port as an OUTPUT register
+#define TCA6424A_CONFIG_OF(output_port) ((output_port) - TCA6424A_OUTPUT_PORT_0 + TCA6424A_CONFIG_0)
+
+/* tcal6416 U200120 */
+#define TCAL6416_U200120_BUS I2C_BUS2
+#define TCAL6416_U200120_ADDR 0x21 // 7-bit
+#define TCAL6416_OUTPUT_PORT_0 0x02
+#define TCAL6416_OUTPUT_PORT_1 0x03
+#define TCAL6416_CONFIG_0 0x06
+// CONFIG register of the same port as an OUTPUT register
+#define TCAL6416_CONFIG_OF(output_port) ((output_port) - TCAL6416_OUTPUT_PORT_0 + TCAL6416_CONFIG_0)
+
+// TCA6424A U200060
+#define HAMSA_MFIO6_BIT 6 // P1
+#define HAMSA_MFIO8_BIT 7 // P1
+#define HAMSA_MFIO10_BIT 0 // P2
+// TCAL6416 U200120, bit6/7 of both ports are NC (MFIO19)
+#define ZORA00_MFIO6_BIT 0 // P0
+#define ZORA00_MFIO8_BIT 1 // P0
+#define ZORA00_MFIO10_BIT 2 // P0
+#define ZORA11_MFIO6_BIT 3 // P0
+#define ZORA11_MFIO8_BIT 4 // P0
+#define ZORA11_MFIO10_BIT 5 // P0
+#define ZORA01_MFIO6_BIT 0 // P1
+#define ZORA01_MFIO8_BIT 1 // P1
+#define ZORA01_MFIO10_BIT 2 // P1
+#define ZORA10_MFIO6_BIT 3 // P1
+#define ZORA10_MFIO8_BIT 4 // P1
+#define ZORA10_MFIO10_BIT 5 // P1
+
 /* pca6416a */
 bool pca6416a_i2c_read(uint8_t idx, uint8_t offset, uint8_t *data, uint8_t len);
 bool pca6416a_i2c_write(uint8_t idx, uint8_t offset, uint8_t *data, uint8_t len);
@@ -85,6 +124,14 @@ bool pca6416a_init(uint8_t idx);
 /* pca9554 */
 bool pca9554_read(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t *val);
 bool pca9554_write(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t val);
+/* EVB IO expanders */
+bool evb_ioe_accessible(void);
+/* tca6424a */
+bool tca6424a_i2c_read(uint8_t offset, uint8_t *data);
+bool tca6424a_update(uint8_t offset, uint8_t mask, uint8_t val);
+/* tcal6416 */
+bool tcal6416_i2c_read(uint8_t offset, uint8_t *data);
+bool tcal6416_update(uint8_t offset, uint8_t mask, uint8_t val);
 /* OSFP P3V3 hot-plug (EVB only) */
 bool osfp_p3v3_ioexp_init(void);
 int osfp_p3v3_en_sync(void);

@@ -86,6 +86,49 @@ bool pca9554_write(uint8_t bus, uint8_t addr, uint8_t reg, uint8_t val)
 	return plat_i2c_write(bus, addr, reg, &val, 1);
 }
 
+/* EVB IO expanders, powered by DC */
+bool evb_ioe_accessible(void)
+{
+	return (get_asic_board_id() == ASIC_BOARD_ID_EVB) && is_mb_dc_on();
+}
+
+// Read-modify-write: only the bits in mask change
+static bool ioe_update(uint8_t bus, uint8_t addr, uint8_t offset, uint8_t mask, uint8_t val)
+{
+	uint8_t data = 0;
+
+	if (!plat_i2c_read(bus, addr, offset, &data, 1))
+		return false;
+
+	uint8_t new_data = (data & ~mask) | (val & mask);
+	if (new_data == data)
+		return true;
+
+	return plat_i2c_write(bus, addr, offset, &new_data, 1);
+}
+
+/* tca6424a U200060 */
+bool tca6424a_i2c_read(uint8_t offset, uint8_t *data)
+{
+	return plat_i2c_read(TCA6424A_U200060_BUS, TCA6424A_U200060_ADDR, offset, data, 1);
+}
+
+bool tca6424a_update(uint8_t offset, uint8_t mask, uint8_t val)
+{
+	return ioe_update(TCA6424A_U200060_BUS, TCA6424A_U200060_ADDR, offset, mask, val);
+}
+
+/* tcal6416 U200120 */
+bool tcal6416_i2c_read(uint8_t offset, uint8_t *data)
+{
+	return plat_i2c_read(TCAL6416_U200120_BUS, TCAL6416_U200120_ADDR, offset, data, 1);
+}
+
+bool tcal6416_update(uint8_t offset, uint8_t mask, uint8_t val)
+{
+	return ioe_update(TCAL6416_U200120_BUS, TCAL6416_U200120_ADDR, offset, mask, val);
+}
+
 /* OSFP P3V3 hot-plug (EVB only), same as sb-el
  * U200053 io0~5 PRE_OSFP_P1~P6 (presence) drive U200051 io0~5 FM_P3V3_P1~P6_EN:
  *   PRE_OSFP high (absent)  -> EN 0
@@ -182,8 +225,8 @@ int evb_leak_detect_sync(void)
 		return -EIO;
 
 	bool leak = (in & U200051_LEAK2_DETECT_BIT) != 0;
-	uint8_t new_out = leak ? (out & ~U200051_LEAK2_ALERT_N_BIT) :
-				 (out | U200051_LEAK2_ALERT_N_BIT);
+	uint8_t new_out =
+		leak ? (out & ~U200051_LEAK2_ALERT_N_BIT) : (out | U200051_LEAK2_ALERT_N_BIT);
 	if (new_out == out)
 		return 0;
 

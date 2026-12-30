@@ -25,6 +25,7 @@
 #include "plat_ioexp.h"
 #include "plat_user_setting.h"
 #include "plat_bootstrap.h"
+#include "plat_class.h"
 
 LOG_MODULE_REGISTER(plat_bootstrap);
 
@@ -124,15 +125,86 @@ static bootstrap_mapping_register bootstrap_table[STRAP_INDEX_MAX] = {
 	{ STRAP_INDEX_OWL_W_UART_MUX_PLD_SEL_02, STRAP_TYPE_GPIO, FM_OWL_W_UART_MUX_SEL_02, "OWL_W_UART_MUX_PLD_SEL_02", 0, 1, 0x00, 0x00, false },
 	{ STRAP_INDEX_OWL_W_BOOT_SOURCE_0_7, STRAP_TYPE_IOEXP_PCA6416A, PCA6416A_OUTPUT_PORT_1, "OWL_W_BOOT_SOURCE_0_7", 0, 8, 0x00, 0x00, false },
 	{ STRAP_INDEX_OWL_W_DVT_ENABLE, STRAP_TYPE_CPLD, OWL_DVT_ENABLE, "OWL_W_DVT_ENABLE", 0, 1, 0x00, 0x00, false },
+	/* EVB only: driven only when the ASIC's TEST_STRAP is 1, see mfio_6_8_10_group */
+	/* TCA6424A U200060 */
+	{ STRAP_INDEX_HAMSA_MFIO6, STRAP_TYPE_IOEXP_TCA6424A, TCA6424A_OUTPUT_PORT_1, "HAMSA_MFIO6", HAMSA_MFIO6_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_HAMSA_MFIO8, STRAP_TYPE_IOEXP_TCA6424A, TCA6424A_OUTPUT_PORT_1, "HAMSA_MFIO8", HAMSA_MFIO8_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_HAMSA_MFIO10, STRAP_TYPE_IOEXP_TCA6424A, TCA6424A_OUTPUT_PORT_2, "HAMSA_MFIO10", HAMSA_MFIO10_BIT, 1, 0x00, 0x00, false },
+	/* TCAL6416 U200120 */
+	{ STRAP_INDEX_ZORA00_MFIO6, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_0, "ZORA00_MFIO6", ZORA00_MFIO6_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA00_MFIO8, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_0, "ZORA00_MFIO8", ZORA00_MFIO8_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA00_MFIO10, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_0, "ZORA00_MFIO10", ZORA00_MFIO10_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA01_MFIO6, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_1, "ZORA01_MFIO6", ZORA01_MFIO6_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA01_MFIO8, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_1, "ZORA01_MFIO8", ZORA01_MFIO8_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA01_MFIO10, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_1, "ZORA01_MFIO10", ZORA01_MFIO10_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA10_MFIO6, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_1, "ZORA10_MFIO6", ZORA10_MFIO6_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA10_MFIO8, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_1, "ZORA10_MFIO8", ZORA10_MFIO8_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA10_MFIO10, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_1, "ZORA10_MFIO10", ZORA10_MFIO10_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA11_MFIO6, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_0, "ZORA11_MFIO6", ZORA11_MFIO6_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA11_MFIO8, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_0, "ZORA11_MFIO8", ZORA11_MFIO8_BIT, 1, 0x00, 0x00, false },
+	{ STRAP_INDEX_ZORA11_MFIO10, STRAP_TYPE_IOEXP_TCAL6416, TCAL6416_OUTPUT_PORT_0, "ZORA11_MFIO10", ZORA11_MFIO10_BIT, 1, 0x00, 0x00, false },
 };
 // clang-format on
 
 /* perm values stored in EEPROM */
 static bootstrap_perm_t bootstrap_perm;
 
+// EVB only straps are at the end of the table, other boards don't see them
 uint8_t get_strap_index_max(void)
 {
-	return STRAP_INDEX_MAX;
+	return (get_asic_board_id() == ASIC_BOARD_ID_EVB) ? STRAP_INDEX_MAX :
+							    STRAP_INDEX_EXCEPT_EVB_MAX;
+}
+
+/*
+ * EVB MFIO6/8/10 are only driven in the ASIC's test mode, same as sb-el:
+ *   TEST_STRAP 1 -> output the table values, 0 -> input
+ */
+static const struct {
+	uint8_t test_strap;
+	uint8_t first; // first and last MFIO strap of the ASIC
+	uint8_t last;
+} mfio_6_8_10_group[] = {
+	{ STRAP_INDEX_HAMSA_TEST_STRAP_R, STRAP_INDEX_HAMSA_MFIO6, STRAP_INDEX_HAMSA_MFIO10 },
+	{ STRAP_INDEX_ZORA00_TEST_STRAP, STRAP_INDEX_ZORA00_MFIO6, STRAP_INDEX_ZORA00_MFIO10 },
+	{ STRAP_INDEX_ZORA01_TEST_STRAP, STRAP_INDEX_ZORA01_MFIO6, STRAP_INDEX_ZORA01_MFIO10 },
+	{ STRAP_INDEX_ZORA10_TEST_STRAP, STRAP_INDEX_ZORA10_MFIO6, STRAP_INDEX_ZORA10_MFIO10 },
+	{ STRAP_INDEX_ZORA11_TEST_STRAP, STRAP_INDEX_ZORA11_MFIO6, STRAP_INDEX_ZORA11_MFIO10 },
+};
+
+// Device bits owned by this strap
+static uint8_t get_strap_mask(uint8_t rail)
+{
+	return GENMASK(bootstrap_table[rail].bit_offset + bootstrap_table[rail].bit_count - 1,
+		       bootstrap_table[rail].bit_offset);
+}
+
+/* TCA6424A / TCAL6416 (EVB only) access by strap type, cpld_offsets is the OUTPUT port */
+static bool evb_ioexp_read(uint8_t rail, uint8_t offset, uint8_t *data)
+{
+	if (bootstrap_table[rail].type == STRAP_TYPE_IOEXP_TCA6424A)
+		return tca6424a_i2c_read(offset, data);
+
+	return tcal6416_i2c_read(offset, data);
+}
+
+static bool evb_ioexp_update(uint8_t rail, uint8_t offset, uint8_t mask, uint8_t val)
+{
+	if (bootstrap_table[rail].type == STRAP_TYPE_IOEXP_TCA6424A)
+		return tca6424a_update(offset, mask, val);
+
+	return tcal6416_update(offset, mask, val);
+}
+
+// CONFIG register of the strap's port, CONFIG: 1 = input, 0 = output
+static uint8_t evb_ioexp_config_of(uint8_t rail)
+{
+	uint8_t port = bootstrap_table[rail].cpld_offsets;
+
+	if (bootstrap_table[rail].type == STRAP_TYPE_IOEXP_TCA6424A)
+		return TCA6424A_CONFIG_OF(port);
+
+	return TCAL6416_CONFIG_OF(port);
 }
 
 static uint8_t reverse_bits(uint8_t byte, uint8_t bit_cnt)
@@ -176,7 +248,8 @@ static uint8_t bootstrap_raw_bits(uint8_t rail, uint8_t val)
 /*
  * Raw value to write to the device for rail, with new_val as the rail's table value:
  * - CPLD: every strap sharing the register merged into one byte
- * - GPIO/IOEXP: the strap owns the whole pin/port, so just its own bits
+ * - GPIO/IOEXP: just its own bits (PCA6416A owns the whole port, TCA6424A/TCAL6416 are written
+ *   with a mask, see set_bootstrap_val_to_device())
  */
 static bool bootstrap_get_reg_val(uint8_t rail, uint8_t new_val, uint8_t *reg_val)
 {
@@ -198,6 +271,8 @@ static bool bootstrap_get_reg_val(uint8_t rail, uint8_t new_val, uint8_t *reg_va
 		break;
 	case STRAP_TYPE_GPIO:
 	case STRAP_TYPE_IOEXP_PCA6416A:
+	case STRAP_TYPE_IOEXP_TCA6424A:
+	case STRAP_TYPE_IOEXP_TCAL6416:
 		*reg_val = bootstrap_raw_bits(rail, new_val) << item->bit_offset;
 		break;
 	default:
@@ -230,6 +305,29 @@ static bool bootstrap_ioexp_read(uint8_t rail, uint8_t *raw)
 	uint8_t old = bootstrap_raw_bits(rail, bootstrap_table[rail].change_setting_value);
 
 	*raw = (old & direction) | (data & ~direction);
+	return true;
+}
+
+/*
+ * Read the raw strap bits of a TCA6424A/TCAL6416 entry (cpld_offsets is its OUTPUT port).
+ * An input pin keeps the table value.
+ */
+static bool bootstrap_evb_ioexp_read(uint8_t rail, uint8_t *raw)
+{
+	uint8_t data = 0;
+	uint8_t direction = 0; // CONFIG: 1 = input, 0 = output
+
+	if (!evb_ioexp_read(rail, bootstrap_table[rail].cpld_offsets, &data) ||
+	    !evb_ioexp_read(rail, evb_ioexp_config_of(rail), &direction)) {
+		LOG_ERR("Can't read %s from io expander", bootstrap_table[rail].strap_name);
+		return false;
+	}
+
+	uint8_t old = bootstrap_raw_bits(rail, bootstrap_table[rail].change_setting_value)
+		      << bootstrap_table[rail].bit_offset;
+
+	data = (old & direction) | (data & ~direction);
+	*raw = (data & get_strap_mask(rail)) >> bootstrap_table[rail].bit_offset;
 	return true;
 }
 
@@ -276,6 +374,17 @@ bool bootstrap_apply_current_status_to_table(void)
 				continue;
 			}
 			break;
+		case STRAP_TYPE_IOEXP_TCA6424A:
+		case STRAP_TYPE_IOEXP_TCAL6416:
+			// EVB only, off without DC: keep the table value, written at DC on
+			if (!evb_ioe_accessible())
+				continue;
+
+			if (!bootstrap_evb_ioexp_read(i, &raw)) {
+				ret = false;
+				continue;
+			}
+			break;
 		default:
 			LOG_ERR("Invalid bootstrap_table[%d] type: %d", i, item->type);
 			ret = false;
@@ -300,7 +409,7 @@ bool find_bootstrap_by_rail(uint8_t rail, bootstrap_mapping_register *result)
 {
 	CHECK_NULL_ARG_WITH_RETURN(result, false);
 
-	if (rail >= STRAP_INDEX_MAX)
+	if (rail >= get_strap_index_max())
 		return false;
 
 	*result = bootstrap_table[rail];
@@ -311,7 +420,7 @@ bool get_bootstrap_change_drive_level(int rail, int *drive_level)
 {
 	CHECK_NULL_ARG_WITH_RETURN(drive_level, false);
 
-	if ((rail < 0) || (rail >= STRAP_INDEX_MAX)) {
+	if ((rail < 0) || (rail >= get_strap_index_max())) {
 		LOG_ERR("Can't find strap_item by rail index: %d", rail);
 		return false;
 	}
@@ -320,11 +429,26 @@ bool get_bootstrap_change_drive_level(int rail, int *drive_level)
 	return true;
 }
 
+// TEST_STRAP that decides whether an EVB MFIO6/8/10 strap is driven, false if rail is not one
+bool get_mfio_6_8_10_test_strap(uint8_t rail, uint8_t *test_strap)
+{
+	CHECK_NULL_ARG_WITH_RETURN(test_strap, false);
+
+	for (uint8_t i = 0; i < ARRAY_SIZE(mfio_6_8_10_group); i++) {
+		if ((rail >= mfio_6_8_10_group[i].first) && (rail <= mfio_6_8_10_group[i].last)) {
+			*test_strap = mfio_6_8_10_group[i].test_strap;
+			return true;
+		}
+	}
+
+	return false;
+}
+
 bool strap_name_get(uint8_t rail, uint8_t **name)
 {
 	CHECK_NULL_ARG_WITH_RETURN(name, false);
 
-	if (rail >= STRAP_INDEX_MAX) {
+	if (rail >= get_strap_index_max()) {
 		*name = NULL;
 		return false;
 	}
@@ -338,7 +462,7 @@ bool strap_enum_get(const char *name, uint8_t *num)
 	CHECK_NULL_ARG_WITH_RETURN(name, false);
 	CHECK_NULL_ARG_WITH_RETURN(num, false);
 
-	for (int i = 0; i < STRAP_INDEX_MAX; i++) {
+	for (int i = 0; i < get_strap_index_max(); i++) {
 		if (strcmp(name, bootstrap_table[i].strap_name) == 0) {
 			*num = i;
 			return true;
@@ -410,6 +534,49 @@ bool set_bootstrap_table_and_user_settings(uint8_t rail, uint8_t *reg_val,
 	return true;
 }
 
+/*
+ * Apply the MFIO6/8/10 of the ASIC whose TEST_STRAP is test_strap (nothing if it isn't one):
+ * values are written before the pins turn to output, so no old value is driven.
+ */
+static bool mfio_6_8_10_apply(uint8_t test_strap)
+{
+	if (!evb_ioe_accessible())
+		return true;
+
+	bool ret = true;
+
+	for (uint8_t g = 0; g < ARRAY_SIZE(mfio_6_8_10_group); g++) {
+		if (mfio_6_8_10_group[g].test_strap != test_strap)
+			continue;
+
+		bool test_mode = bootstrap_table[test_strap].change_setting_value;
+
+		for (uint8_t i = mfio_6_8_10_group[g].first; i <= mfio_6_8_10_group[g].last; i++) {
+			uint8_t mask = get_strap_mask(i);
+			uint8_t reg_val = 0;
+
+			if (test_mode &&
+			    (!bootstrap_get_reg_val(i, bootstrap_table[i].change_setting_value,
+						    &reg_val) ||
+			     !set_bootstrap_val_to_device(i, reg_val))) {
+				LOG_ERR("Can't apply %s", bootstrap_table[i].strap_name);
+				ret = false;
+				continue;
+			}
+
+			// CONFIG: 1 = input, 0 = output
+			if (!evb_ioexp_update(i, evb_ioexp_config_of(i), mask,
+					      test_mode ? 0 : mask)) {
+				LOG_ERR("Can't set %s to %s", bootstrap_table[i].strap_name,
+					test_mode ? "output" : "input");
+				ret = false;
+			}
+		}
+	}
+
+	return ret;
+}
+
 bool set_bootstrap_val_to_device(uint8_t strap, uint8_t val)
 {
 	if (strap >= STRAP_INDEX_MAX)
@@ -422,6 +589,9 @@ bool set_bootstrap_val_to_device(uint8_t strap, uint8_t val)
 		// only touch the bits owned by the bootstrap table
 		if (!plat_update_cpld(bootstrap_table[strap].cpld_offsets, get_reg_mask(strap),
 				      val))
+			return false;
+		// a TEST_STRAP decides whether its ASIC's MFIO6/8/10 are driven
+		if (!mfio_6_8_10_apply(strap))
 			return false;
 		break;
 	case STRAP_TYPE_GPIO:
@@ -437,6 +607,19 @@ bool set_bootstrap_val_to_device(uint8_t strap, uint8_t val)
 		}
 		if (!pca6416a_i2c_write(BOOTSTRAP_PCA6416A, bootstrap_table[strap].cpld_offsets,
 					&val, 1))
+			return false;
+		break;
+	case STRAP_TYPE_IOEXP_TCA6424A:
+	case STRAP_TYPE_IOEXP_TCAL6416:
+		// EVB only, off without DC: the table value is written at DC on
+		if (!evb_ioe_accessible()) {
+			LOG_WRN("DC off, %s will be applied at DC on",
+				bootstrap_table[strap].strap_name);
+			break;
+		}
+		// the port is shared with other pins, only touch this strap's bits
+		if (!evb_ioexp_update(strap, bootstrap_table[strap].cpld_offsets,
+				      get_strap_mask(strap), val))
 			return false;
 		break;
 	default:
@@ -474,21 +657,11 @@ bool bootstrap_apply_user_setting_to_table(void)
 	return ret;
 }
 
-/* Straps sharing a CPLD register are written together, only at the first strap of the register */
-static bool is_first_strap_of_reg(uint8_t strap)
-{
-	for (int j = 0; j < strap; j++) {
-		if ((bootstrap_table[j].type == bootstrap_table[strap].type) &&
-		    (bootstrap_table[j].cpld_offsets == bootstrap_table[strap].cpld_offsets))
-			return false;
-	}
-
-	return true;
-}
-
 /*
  * Write the whole table to the devices. Called at AC on (after the default values are read and
  * the perm values are loaded) and at every DC on, so the settings are kept across DC cycles.
+ * Every strap is written on its own (straps sharing a CPLD register write the same merged value),
+ * so each TEST_STRAP also sets up its MFIO6/8/10.
  */
 bool bootstrap_apply_table_to_device(void)
 {
@@ -501,14 +674,17 @@ bool bootstrap_apply_table_to_device(void)
 
 		switch (item->type) {
 		case STRAP_TYPE_CPLD:
-			if (!is_first_strap_of_reg(i))
-				continue;
-			break;
 		case STRAP_TYPE_GPIO:
 			break;
 		case STRAP_TYPE_IOEXP_PCA6416A:
 			// IO expander is off without DC, applied again at DC on
 			if (!dc_on)
+				continue;
+			break;
+		case STRAP_TYPE_IOEXP_TCA6424A:
+		case STRAP_TYPE_IOEXP_TCAL6416:
+			// EVB only, off without DC, applied again at DC on
+			if (!evb_ioe_accessible())
 				continue;
 			break;
 		default:

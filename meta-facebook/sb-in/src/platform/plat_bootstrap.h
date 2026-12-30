@@ -24,6 +24,8 @@ enum STRAP_TYPE_E {
 	STRAP_TYPE_CPLD = 0,
 	STRAP_TYPE_GPIO,
 	STRAP_TYPE_IOEXP_PCA6416A,
+	STRAP_TYPE_IOEXP_TCA6424A, /* EVB only */
+	STRAP_TYPE_IOEXP_TCAL6416, /* EVB only */
 	STRAP_TYPE_MAX,
 };
 
@@ -118,6 +120,23 @@ enum PLAT_STRAP_INDEX_E {
 	STRAP_INDEX_OWL_W_UART_MUX_PLD_SEL_02,
 	STRAP_INDEX_OWL_W_BOOT_SOURCE_0_7,
 	STRAP_INDEX_OWL_W_DVT_ENABLE,
+	STRAP_INDEX_EXCEPT_EVB_MAX,
+	/* EVB only, keep them last so non-EVB boards drop them by count */
+	STRAP_INDEX_HAMSA_MFIO6 = STRAP_INDEX_EXCEPT_EVB_MAX,
+	STRAP_INDEX_HAMSA_MFIO8,
+	STRAP_INDEX_HAMSA_MFIO10,
+	STRAP_INDEX_ZORA00_MFIO6,
+	STRAP_INDEX_ZORA00_MFIO8,
+	STRAP_INDEX_ZORA00_MFIO10,
+	STRAP_INDEX_ZORA01_MFIO6,
+	STRAP_INDEX_ZORA01_MFIO8,
+	STRAP_INDEX_ZORA01_MFIO10,
+	STRAP_INDEX_ZORA10_MFIO6,
+	STRAP_INDEX_ZORA10_MFIO8,
+	STRAP_INDEX_ZORA10_MFIO10,
+	STRAP_INDEX_ZORA11_MFIO6,
+	STRAP_INDEX_ZORA11_MFIO8,
+	STRAP_INDEX_ZORA11_MFIO10,
 	STRAP_INDEX_MAX,
 };
 
@@ -149,6 +168,7 @@ bool strap_name_get(uint8_t rail, uint8_t **name);
 bool strap_enum_get(const char *name, uint8_t *num);
 bool find_bootstrap_by_rail(uint8_t rail, bootstrap_mapping_register *result);
 bool get_bootstrap_change_drive_level(int rail, int *drive_level);
+bool get_mfio_6_8_10_test_strap(uint8_t rail, uint8_t *test_strap);
 bool set_bootstrap_table_and_user_settings(uint8_t rail, uint8_t *reg_val,
 					   uint8_t drive_index_level, bool is_perm,
 					   bool is_default);

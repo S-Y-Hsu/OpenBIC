@@ -150,6 +150,18 @@ static int cmd_bootstrap_set(const struct shell *shell, size_t argc, char **argv
 		level = (uint8_t)val;
 	}
 
+	// EVB MFIO6/8/10 are input (not driven) while their ASIC's TEST_STRAP is 0
+	uint8_t test_strap = 0;
+	int test_mode = 0;
+	if (get_mfio_6_8_10_test_strap(rail, &test_strap) &&
+	    get_bootstrap_change_drive_level(test_strap, &test_mode) && (test_mode == 0)) {
+		uint8_t *name = NULL;
+		strap_name_get(test_strap, &name);
+		shell_error(shell, "Can't change due to %s is 0",
+			    name ? (char *)name : "TEST_STRAP");
+		return -EPERM;
+	}
+
 	if (!bootstrap_set_one(rail, level, is_perm, is_default)) {
 		shell_error(shell, "plat bootstrap set failed");
 		return -EIO;
