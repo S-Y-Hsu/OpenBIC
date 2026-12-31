@@ -30,7 +30,7 @@
  * mp29526_check_device_id() accepts an IC_DEVICE_ID from any of the three.
  * How many of the up to 4 rails a specific board actually wires up (and
  * which sensor/page each rail maps to) is a per-project fact that belongs
- * in the platform layer (cfg->arg0 / vr_pre_read_args), not in this driver.
+ * in the platform layer (vr_pre_read_args), not in this driver.
  *
  * PAGE MAP (PAGE 00h bits[5:0]):
  *   0 = Rail 1 operating registers      5 = MPS registers affecting Rail 1

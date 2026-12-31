@@ -66,12 +66,14 @@
  *     readback: 04 c7 35 ae b3 -> CRC 0x35C7B3AE. See mp29526_get_fw_version().
  * 12. Rail selection is Rail N (0-indexed) -> Page N / Page (5+N), a fixed
  *     arithmetic relationship across the family (up to MP29526_RAIL_MAX = 4
- *     rails). This board only wires up 2 rails, but that is a platform
- *     fact carried in cfg->arg0 by the caller, not a limit this driver
- *     imposes - the getters/setters that used to hardcode MP29526_RAIL_1
- *     (OVP/UVP/OCP limits, VOUT offset) now take an explicit rail argument
- *     like the rest of the API. Firmware update is out of scope for this
+ *     rails). The getters/setters take an explicit rail argument and select
+ *     the page themselves. mp29526_read() does not: like the other VR
+ *     drivers it reads whatever page the platform's pre_sensor_read_hook
+ *     has already selected. Firmware update is out of scope for this
  *     generalisation and still assumes this board's 2-rail NVM layout.
+ * 13. In the two VID modes a code is not simply code * step: the VID table
+ *     starts at an offset, vout = (code + vid_ofs) * step, with vid_ofs
+ *     selected by SVID_VID_CFG (3Ch, page 5+N) bit[17].
  * =============================================================================
  */
 
@@ -190,6 +192,8 @@ LOG_MODULE_REGISTER(mp29526);
 #define MP29526_REG_OV_CFG 0x08 /* 1B */
 #define MP29526_REG_VOLOOP_CFG 0x23 /* 2B */
 #define MP29526_VOLOOP_DC_CAL_EN BIT(0)
+#define MP29526_REG_SVID_VID_CFG 0x3C /* block, 1B len + 4B data */
+#define MP29526_SVID_VID_CFG_LEN 4
 #define MP29526_REG_STATUS_MFR_PROTECT 0x80 /* 2B, read only */
 
 /* ---- Page 9 : MPS registers, all rails ----------------------------------- */
@@ -216,6 +220,12 @@ LOG_MODULE_REGISTER(mp29526);
 #define MP29526_FW_CONFIG_MODE_MASK GENMASK(28, 27)
 #define MP29526_FW_CONFIG_MODE_SHIFT 27
 #define MP29526_PHASE_NUM_MASK GENMASK(4, 0)
+#define MP29526_PAGE_MASK GENMASK(5, 0)
+
+/* SVID_VID_CFG bit[17], i.e. bit[1] of data byte 2 (LSB first) */
+#define MP29526_VID_OFS_SEL BIT(1)
+#define MP29526_VID_OFS_HIGH 49
+#define MP29526_VID_OFS_LOW 19
 #define MP29526_LINEAR11_EXP_MASK GENMASK(15, 11)
 #define MP29526_LINEAR11_MANTISSA_MASK GENMASK(9, 0) /* bit10 is reserved */
 #define MP29526_FAULT_RESPONSE_MODE_MASK GENMASK(7, 6)
@@ -434,14 +444,8 @@ bool mp29526_get_vout_mode(sensor_cfg *cfg, uint8_t rail, uint8_t *mode)
  * rather than picking a plausible-looking step, because a wrong step silently
  * mis-scales every voltage the BMC reports and every voltage it writes.
  */
-float mp29526_get_vid_step(sensor_cfg *cfg, uint8_t rail)
+static float mp29526_vout_mode_to_step(sensor_cfg *cfg, uint8_t mode)
 {
-	CHECK_NULL_ARG_WITH_RETURN(cfg, 0);
-
-	uint8_t mode = 0;
-	if (!mp29526_get_vout_mode(cfg, rail, &mode))
-		return 0;
-
 	switch (mode) {
 	case MP29526_VOUT_MODE_DIRECT_1MV:
 		return 0.001f;
@@ -452,18 +456,117 @@ float mp29526_get_vid_step(sensor_cfg *cfg, uint8_t rail)
 	case MP29526_VOUT_MODE_VID_10MV:
 		return 0.010f;
 	default:
-		LOG_ERR("VR[0x%x] rail%d VOUT_MODE 0x%02x is not one of the four legal values "
+		LOG_ERR("VR[0x%x] VOUT_MODE 0x%02x is not one of the four legal values "
 			"(0x40/0x22/0x21/0x17)",
-			cfg->num, rail + 1, mode);
+			cfg->num, mode);
 		return 0;
 	}
+}
+
+float mp29526_get_vid_step(sensor_cfg *cfg, uint8_t rail)
+{
+	CHECK_NULL_ARG_WITH_RETURN(cfg, 0);
+
+	uint8_t mode = 0;
+	if (!mp29526_get_vout_mode(cfg, rail, &mode))
+		return 0;
+
+	return mp29526_vout_mode_to_step(cfg, mode);
+}
+
+/*
+ * VID table offset, in VID steps. It only exists in the two VID modes; the
+ * direct and linear modes return 0 without any extra bus access.
+ *
+ * The register is on the rail's MFR page, so this switches to page 5+N and
+ * always goes back to the rail's operating page before returning.
+ */
+static bool mp29526_get_vid_ofs(sensor_cfg *cfg, uint8_t rail, uint8_t mode, uint8_t *vid_ofs)
+{
+	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
+	CHECK_NULL_ARG_WITH_RETURN(vid_ofs, false);
+
+	*vid_ofs = 0;
+	if (mode != MP29526_VOUT_MODE_VID_5MV && mode != MP29526_VOUT_MODE_VID_10MV)
+		return true;
+
+	if (!mp29526_select_mfr_page(cfg, rail))
+		return false;
+
+	uint8_t data[1 + MP29526_SVID_VID_CFG_LEN] = { 0 };
+	bool read_ok = mp29526_i2c_read(cfg->port, cfg->target_addr, MP29526_REG_SVID_VID_CFG, data,
+					sizeof(data));
+
+	if (!mp29526_select_rail(cfg, rail) || !read_ok)
+		return false;
+
+	if (data[0] != MP29526_SVID_VID_CFG_LEN) {
+		LOG_ERR("VR[0x%x] SVID_VID_CFG block length %d, expected %d", cfg->num, data[0],
+			MP29526_SVID_VID_CFG_LEN);
+		return false;
+	}
+
+	*vid_ofs = (data[3] & MP29526_VID_OFS_SEL) ? MP29526_VID_OFS_HIGH : MP29526_VID_OFS_LOW;
+	return true;
+}
+
+static bool mp29526_get_vid_scale(sensor_cfg *cfg, uint8_t rail, float *vid_step, uint8_t *vid_ofs)
+{
+	CHECK_NULL_ARG_WITH_RETURN(vid_step, false);
+
+	uint8_t mode = 0;
+	if (!mp29526_get_vout_mode(cfg, rail, &mode))
+		return false;
+
+	*vid_step = mp29526_vout_mode_to_step(cfg, mode);
+	if (*vid_step == 0)
+		return false;
+
+	return mp29526_get_vid_ofs(cfg, rail, mode, vid_ofs);
+}
+
+/* VID code 0 means 0V (output off), the table offset does not apply to it. */
+static float mp29526_vid_to_volt(uint16_t code, float vid_step, uint8_t vid_ofs)
+{
+	if (code == 0)
+		return 0;
+
+	return (float)(code + vid_ofs) * vid_step;
+}
+
+static bool mp29526_mv_to_vid(sensor_cfg *cfg, uint8_t rail, float mv, float vid_step,
+			      uint8_t vid_ofs, uint16_t *code)
+{
+	if (mv <= 0) {
+		*code = 0;
+		return true;
+	}
+
+	float code_f = (mv / 1000.0f) / vid_step + 0.5f - (float)vid_ofs;
+
+	/* code 0 would turn the output off instead of giving the lowest voltage */
+	if (vid_ofs && code_f < 1.0f) {
+		LOG_ERR("VR[0x%x] rail%d %d mV is below the lowest VID table voltage", cfg->num,
+			rail + 1, (int)mv);
+		return false;
+	}
+
+	if (code_f > (float)UINT16_MAX) {
+		LOG_ERR("VR[0x%x] rail%d %d mV overflows the 16-bit VID field at this VOUT_MODE",
+			cfg->num, rail + 1, (int)mv);
+		return false;
+	}
+
+	*code = (uint16_t)code_f;
+	return true;
 }
 
 /* =============================================================================
  * VID-format register helpers
  *
  * VOUT_COMMAND, VOUT_MAX, VOUT_MIN, VOUT_OV/UV_FAULT_LIMIT and VBOOT all share
- * one representation: 16-bit unsigned, scaled by the VID step.
+ * one representation: 16-bit unsigned, scaled by the VID step, plus the VID
+ * table offset in the VID modes.
  * ========================================================================== */
 
 static bool mp29526_get_vid_reg(sensor_cfg *cfg, uint8_t rail, uint8_t reg, uint16_t *millivolt)
@@ -471,8 +574,9 @@ static bool mp29526_get_vid_reg(sensor_cfg *cfg, uint8_t rail, uint8_t reg, uint
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 	CHECK_NULL_ARG_WITH_RETURN(millivolt, false);
 
-	float vid_step = mp29526_get_vid_step(cfg, rail);
-	if (vid_step == 0)
+	float vid_step = 0;
+	uint8_t vid_ofs = 0;
+	if (!mp29526_get_vid_scale(cfg, rail, &vid_step, &vid_ofs))
 		return false;
 
 	if (!mp29526_select_rail(cfg, rail))
@@ -482,7 +586,7 @@ static bool mp29526_get_vid_reg(sensor_cfg *cfg, uint8_t rail, uint8_t reg, uint
 	if (!mp29526_i2c_read(cfg->port, cfg->target_addr, reg, data, sizeof(data)))
 		return false;
 
-	*millivolt = (uint16_t)((float)le16(data) * vid_step * 1000.0f);
+	*millivolt = (uint16_t)(mp29526_vid_to_volt(le16(data), vid_step, vid_ofs) * 1000.0f);
 	return true;
 }
 
@@ -490,22 +594,20 @@ static bool mp29526_set_vid_reg(sensor_cfg *cfg, uint8_t rail, uint8_t reg, uint
 {
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 
-	float vid_step = mp29526_get_vid_step(cfg, rail);
-	if (vid_step == 0)
+	float vid_step = 0;
+	uint8_t vid_ofs = 0;
+	if (!mp29526_get_vid_scale(cfg, rail, &vid_step, &vid_ofs))
 		return false;
 
 	if (!mp29526_select_rail(cfg, rail))
 		return false;
 
-	float code_f = ((float)millivolt / 1000.0f) / vid_step + 0.5f;
-	if (code_f > (float)UINT16_MAX) {
-		LOG_ERR("VR[0x%x] rail%d %d mV overflows the 16-bit VID field at this VOUT_MODE",
-			cfg->num, rail + 1, millivolt);
+	uint16_t code = 0;
+	if (!mp29526_mv_to_vid(cfg, rail, (float)millivolt, vid_step, vid_ofs, &code))
 		return false;
-	}
 
 	uint8_t data[2] = { 0 };
-	put_le16(data, (uint16_t)code_f);
+	put_le16(data, code);
 
 	return mp29526_i2c_write(cfg->port, cfg->target_addr, reg, data, sizeof(data));
 }
@@ -601,8 +703,9 @@ bool mp29526_get_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 	CHECK_NULL_ARG_WITH_RETURN(millivolt, false);
 
-	float vid_step = mp29526_get_vid_step(cfg, rail);
-	if (vid_step == 0)
+	float vid_step = 0;
+	uint8_t vid_ofs = 0;
+	if (!mp29526_get_vid_scale(cfg, rail, &vid_step, &vid_ofs))
 		return false;
 
 	if (!mp29526_select_rail(cfg, rail))
@@ -618,7 +721,7 @@ bool mp29526_get_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt
 	if (!mp29526_read_vout_offset_mv(cfg, rail, vid_step, &offset_mv))
 		return false;
 
-	float vout_mv = (float)le16(data) * vid_step * 1000.0f + offset_mv;
+	float vout_mv = mp29526_vid_to_volt(le16(data), vid_step, vid_ofs) * 1000.0f + offset_mv;
 	if (vout_mv < 0)
 		vout_mv = 0;
 
@@ -631,8 +734,9 @@ bool mp29526_set_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 	CHECK_NULL_ARG_WITH_RETURN(millivolt, false);
 
-	float vid_step = mp29526_get_vid_step(cfg, rail);
-	if (vid_step == 0)
+	float vid_step = 0;
+	uint8_t vid_ofs = 0;
+	if (!mp29526_get_vid_scale(cfg, rail, &vid_step, &vid_ofs))
 		return false;
 
 	if (!mp29526_select_rail(cfg, rail))
@@ -642,17 +746,10 @@ bool mp29526_set_vout_command(sensor_cfg *cfg, uint8_t rail, uint16_t *millivolt
 	if (!mp29526_read_vout_offset_mv(cfg, rail, vid_step, &offset_mv))
 		return false;
 
-	float target_mv = (float)(*millivolt) - offset_mv;
-	if (target_mv < 0)
-		target_mv = 0;
-
-	float code_f = (target_mv / 1000.0f) / vid_step + 0.5f;
-	if (code_f > (float)UINT16_MAX) {
-		LOG_ERR("VR[0x%x] rail%d VOUT %d mV overflows the VID field", cfg->num, rail + 1,
-			*millivolt);
+	uint16_t code = 0;
+	if (!mp29526_mv_to_vid(cfg, rail, (float)(*millivolt) - offset_mv, vid_step, vid_ofs,
+			       &code))
 		return false;
-	}
-	uint16_t code = (uint16_t)code_f;
 
 	/*
 	 * Clamp check against VOUT_MAX / VOUT_MIN. The silicon clamps silently
@@ -2227,29 +2324,36 @@ uint8_t mp29526_read(sensor_cfg *cfg, int *reading)
 		return SENSOR_UNSPECIFIED_ERROR;
 	}
 
-	/* rail index travels in arg0 so one driver serves both loops */
-	uint8_t rail = cfg->arg0;
-	if (rail >= MP29526_RAIL_MAX) {
-		LOG_ERR("sensor num: 0x%x has invalid rail arg0=%d", cfg->num, rail);
-		return SENSOR_PARAMETER_NOT_VALID;
-	}
-
 	float val;
 
 	/*
-	 * READ_VOUT needs the VID step, and reading VOUT_MODE leaves the page
-	 * already selected on the rail, so fetch it before the telemetry read
-	 * and do not re-page in between.
+	 * The page is already selected by pre_sensor_read_hook. VOUT_MODE is paged
+	 * too, so it is read from the same page. In the VID modes the table offset
+	 * is on page 5+N: PAGE is read back to find the rail, and
+	 * mp29526_get_vid_ofs() returns to that page afterwards.
 	 */
 	float vid_step = 0;
+	uint8_t vid_ofs = 0;
 	if (cfg->offset == MP29526_REG_READ_VOUT) {
-		vid_step = mp29526_get_vid_step(cfg, rail);
+		uint8_t mode = 0;
+		if (!mp29526_i2c_read(cfg->port, cfg->target_addr, MP29526_REG_VOUT_MODE, &mode,
+				      sizeof(mode)))
+			return SENSOR_FAIL_TO_ACCESS;
+
+		vid_step = mp29526_vout_mode_to_step(cfg, mode);
 		if (vid_step == 0)
 			return SENSOR_FAIL_TO_ACCESS;
-	}
 
-	if (!mp29526_select_rail(cfg, rail))
-		return SENSOR_FAIL_TO_ACCESS;
+		if (mode == MP29526_VOUT_MODE_VID_5MV || mode == MP29526_VOUT_MODE_VID_10MV) {
+			uint8_t page = 0;
+			if (!mp29526_i2c_read(cfg->port, cfg->target_addr, PMBUS_PAGE, &page,
+					      sizeof(page)))
+				return SENSOR_FAIL_TO_ACCESS;
+
+			if (!mp29526_get_vid_ofs(cfg, page & MP29526_PAGE_MASK, mode, &vid_ofs))
+				return SENSOR_FAIL_TO_ACCESS;
+		}
+	}
 
 	uint8_t retry = 5;
 	sensor_val *sval = (sensor_val *)reading;
@@ -2272,7 +2376,7 @@ uint8_t mp29526_read(sensor_cfg *cfg, int *reading)
 	switch (cfg->offset) {
 	case MP29526_REG_READ_VOUT:
 		/* bits[11:0], scaled by VOUT_MODE */
-		val = (float)(raw & MP29526_READ_VOUT_MASK) * vid_step;
+		val = mp29526_vid_to_volt(raw & MP29526_READ_VOUT_MASK, vid_step, vid_ofs);
 		break;
 
 	case MP29526_REG_READ_VIN:
@@ -2324,12 +2428,6 @@ uint8_t mp29526_init(sensor_cfg *cfg)
 
 	if (cfg->num > SENSOR_NUM_MAX)
 		return SENSOR_INIT_UNSPECIFIED_ERROR;
-
-	if (cfg->arg0 >= MP29526_RAIL_MAX) {
-		LOG_ERR("sensor num 0x%x: arg0 must be the rail index (0 or 1), got %d", cfg->num,
-			cfg->arg0);
-		return SENSOR_INIT_UNSPECIFIED_ERROR;
-	}
 
 	cfg->read = mp29526_read;
 	return SENSOR_INIT_SUCCESS;
