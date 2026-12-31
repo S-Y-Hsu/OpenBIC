@@ -39,6 +39,7 @@
 
 #define PLAT_WAIT_SENSOR_POLLING_END_DELAY_MS 1000
 #define ARKE_BOOT0_IMG_SIZE 0x1FFFFB
+#define CRC32_YIELD_INTERVAL 0x10000 // sleep once every 64KB read
 
 #define CPLD_OFFSET_ASIC_RST_0 0x41
 #define ASIC_RST_0_MASK GENMASK(5, 1)
@@ -417,6 +418,9 @@ static uint8_t plat_pldm_post_mtia_flash_update(void *fw_update_param)
 			crc32 = crc32_ieee_update(crc32, rxbuf, PLAT_CRC32_READ_SIZE);
 			remain = remain - PLAT_CRC32_READ_SIZE;
 			offset += PLAT_CRC32_READ_SIZE;
+			// flash read is busy-wait, sleep to let the lower priority MCTP threads run
+			if ((offset % CRC32_YIELD_INTERVAL) == 0)
+				k_msleep(1);
 		} else {
 			if (read_fw_image(offset, remain, rxbuf, DEVSPI_SPI1_CS1)) {
 				LOG_ERR("Fail to read offset %x", offset);
